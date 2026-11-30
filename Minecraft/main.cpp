@@ -25,6 +25,7 @@ HANDLE serverJoinThread = NULL;
 HANDLE serverJoinCancelEvent = NULL;
 constexpr unsigned int multiTimerInterval = 50;
 static bool multiTimerActive = false;
+static bool multiplayerPlaying = false;
 static bool wasPlaying = false;
 
 
@@ -115,6 +116,7 @@ void UpdateMenu()
 		title.select_menu = 0;
 
 		wasPlaying = false;
+		multiplayerPlaying = false;
 		multi.is_open = false;
 		multi.go_to_title = false;
 		multi.request_connect = false;
@@ -268,85 +270,152 @@ void CreateWorld(int seed)
 
 void StartMultiplayer()
 {
-	if (serverJoinThread == NULL)
+	enum class StartState
 	{
-		if (!multi.is_open || !multi.request_connect)
+		Idle,
+		Connecting,
+		PreparingWorld,
+		Loading
+	};
+	static StartState state = StartState::Idle;
+
+	if (!multi.is_open)
+		return;
+
+	switch (state)
+	{
+	case StartState::Idle:
+		if (!multi.request_connect)
 			return;
 
-		// 접속 스레드용 IP 복사
-		static char serverIp[INET_ADDRSTRLEN];
-		strcpy_s(serverIp, sizeof(serverIp), multi.ip.c_str());
-		serverJoinCancelEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
-		if (serverJoinCancelEvent != NULL)
+		if (BeginConnect(multi.ip.c_str()))
 		{
-			// 서버 입장 요청
-			serverJoinThread = CreateThread(NULL, 0, [](LPVOID address) -> DWORD
-			{
-				uint8_t playerId = 0;
-				ConnectServer((const char*)address, playerId, pendingServerSeed, serverJoinCancelEvent);
-				return 0;
-			}, serverIp, 0, NULL);
+			state = StartState::Connecting;
+			multi.Open("Connecting...");
+		}
+		else
+			multi.Open("Connection Failed");
+		glutPostRedisplay();
+		return;
 
-			if (serverJoinThread == NULL)
-			{
-				CloseHandle(serverJoinCancelEvent);
-				serverJoinCancelEvent = NULL;
-			}
+	case StartState::Connecting:
+	{
+		JoinResult result;
+		if (!TakeJoinResult(result))
+			return;
+
+		state = StartState::Idle;
+		if (multi.message != "Connecting...")
+			return;
+		if (!result.success)
+		{
+			multi.Open("Connection Failed");
+			glutPostRedisplay();
+			return;
 		}
 
-		multi.Open(serverJoinThread != NULL ? "Connecting..." : "Connection Failed");
-
+		// 서버 시드와 초기 패킷 개수 저장 후 로딩 화면 표시
+		pendingServerSeed = result.seed;
+		multi.message.clear();
+		multi.is_loading = true;
+		multi.initial_packet_count = result.initialPacketCount;
+		multi.applied_packet_count = 0;
+		state = StartState::PreparingWorld;
 		glutPostRedisplay();
 		return;
 	}
 
-	// 대기 없이 접속 스레드의 종료 여부 확인
-	if (WaitForSingleObject(serverJoinThread, 0) != WAIT_OBJECT_0)
+	case StartState::PreparingWorld:
+		if (!multi.is_loading)
+		{
+			state = StartState::Idle;
+			return;
+		}
+		if (!ProcessPackets(nullptr))
+		{
+			state = StartState::Idle;
+			multi.Open("Disconnected");
+			glutPostRedisplay();
+			return;
+		}
+		CreateWorld(pendingServerSeed);
+		renderer = Renderer(&VBO, &player->camera, player, screenWidth, screenHeight);
+		state = StartState::Loading;
 		return;
 
-	CloseHandle(serverJoinThread);
-	CloseHandle(serverJoinCancelEvent);
-	serverJoinThread = NULL;
-	serverJoinCancelEvent = NULL;
+	case StartState::Loading:
+		if (!multi.is_loading)
+		{
+			state = StartState::Idle;
+			return;
+		}
+		if (!ProcessPackets(world))
+		{
+			state = StartState::Idle;
+			multi.Open("Disconnected");
+			glutPostRedisplay();
+			return;
+		}
 
-	// 화면을 나간 접속 요청의 결과 무시
-	if (!multi.is_open || multi.message != "Connecting...")
-	{
-		FinishServerJoin(false);
-		return;
-	}
+		// 초기 패킷 중 게임에 적용한 개수로 화면의 진행률 갱신
+		if (multi.applied_packet_count != InitialPacketsApplied())
+		{
+			multi.applied_packet_count = InitialPacketsApplied();
+			glutPostRedisplay();
+		}
+		if (multi.applied_packet_count < multi.initial_packet_count)
+			return;
 
-	if (!FinishServerJoin(true))
-	{
-		multi.Open("Connection Failed");
+		// 초기 패킷을 모두 적용하면 로딩 화면을 닫고 게임 시작
+		state = StartState::Idle;
+		multi.is_loading = false;
+		multi.is_open = false;
+		title.game_start = true;
+		wasPlaying = false;
+		left_button = false;
+		right_button = false;
+		renderer.SetupGL();
+		glutSetCursor(GLUT_CURSOR_NONE);
+		glutIdleFunc(IdleFunction);
 		glutPostRedisplay();
 		return;
 	}
-
-	// 서버 시드로 월드 초기화
-	CreateWorld(pendingServerSeed);
-	renderer = Renderer(
-		&VBO,
-		&player->camera,
-		player,
-		screenWidth,
-		screenHeight
-	);
-	renderer.SetupGL();
-
-	// 게임 시작
-	multi.is_open = false;
-	title.game_start = true;
-	glutSetCursor(GLUT_CURSOR_NONE);
-	glutIdleFunc(IdleFunction);
-	glutPostRedisplay();
 }
 
 void MultiplayerTimer(int)
 {
 	static int lastFrame = -1;
 
-	StartMultiplayer();
+	if (multi.is_open)
+	{
+		StartMultiplayer();
+		multiplayerPlaying = title.game_start;
+	}
+	else if (multiplayerPlaying)
+	{
+		// 일시정지 중에도 서버 패킷 적용과 연결 끊김 확인
+		if (!ProcessPackets(world))
+		{
+			// TODO: 연결 종료 함수와 종료 요청 연동
+			multiplayerPlaying = false;
+			title.game_start = false;
+			wasPlaying = false;
+			left_button = false;
+			right_button = false;
+			pause.go_to_title = false;
+			pause.go_to_pause = false;
+			pause.escape = false;
+			pause.select_pause_menu = 0;
+			glutIdleFunc(NULL);
+
+			// 접속 화면에 맞게 3D 화면 설정 해제와 마우스 커서 복원
+			glDisable(GL_DEPTH_TEST);
+			glDisable(GL_CULL_FACE);
+			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
+			multi.Open("Disconnected");
+			glutPostRedisplay();
+		}
+	}
 
 	// 멀티 화면 애니메이션
 	if (multi.is_open)
@@ -357,7 +426,7 @@ void MultiplayerTimer(int)
 		lastFrame = frame;
 	}
 
-	if (multi.is_open || serverJoinThread != NULL)
+	if (multi.is_open || multiplayerPlaying)
 		glutTimerFunc(multiTimerInterval, MultiplayerTimer, 0);
 	else
 	{

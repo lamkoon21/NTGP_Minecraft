@@ -2,7 +2,11 @@
 #include "../protocol/protocol.h"
 #include <atomic>
 #include <queue>
+#include <cmath>
 #include "../character/character.h"
+#include "../world/world.h"
+#include "../block/voxel_data.h"
+#include "remote_player.h"
 
 static constexpr int SELECT_TIMEOUT_MS = 200;
 static constexpr DWORD PING_INTERVAL_MS = 1000;
@@ -16,22 +20,17 @@ typedef struct ReceivedPacket
 	char data[MAX_PACKET_SIZE];
 } ReceivedPacket;
 
-struct JoinResult
-{
-	bool success = false;
-	uint8_t playerId = MAX_PLAYERS;
-	int32_t seed = 0;
-	uint8_t tickRate = 0;
-	uint32_t initialPacketCount = 0;
-	uint8_t rejectReason = 0;
-	const char* errorMessage = "";
-};
-
 typedef struct NetClient
 {
 	SOCKET sock = INVALID_SOCKET;
 	HANDLE recvThread = NULL;
-	std::vector<Character*> remotes;	// 내 캐릭터를 제외한 원격 플레이어 목록
+	// 서버의 플레이어 ID별 원격 캐릭터와 보간 상태
+	std::vector<Character*> remotes{ MAX_PLAYERS, nullptr };	// 내 캐릭터를 제외한 원격 플레이어 목록
+	RemotePlayer remoteStates[MAX_PLAYERS];	// 원격 플레이어의 스냅샷 보간 버퍼
+	uint32_t initialPacketsApplied = 0;	// 게임에 적용을 마친 초기 패킷 수
+	uint32_t lastSnapshotTick = 0;		// 보간 시간의 기준이 되는 서버 틱
+	ULONGLONG lastSnapshotTime = 0;		// 최신 스냅샷 처리 시각 (ms)
+	bool hasSnapshot = false;			// 첫 스냅샷 처리 여부
 	bool winsockStarted = false;		// Winsock 초기화 성공 여부 기록, 재접속 시 중복 초기화 방지
 
 	std::queue<ReceivedPacket> packets;	// 게임 갱신에서 처리할 수신 패킷 목록
@@ -47,6 +46,7 @@ typedef struct NetClient
 
 	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
+	HANDLE connectThread = NULL;
 	HANDLE connectDoneEvent = NULL;
 	HANDLE sendThread = NULL;
 	JoinResult joinResult;
@@ -58,6 +58,67 @@ typedef struct NetClient
 
 // 서버 접속 결과와 송수신 관리 정보를 저장하는 전역 변수
 static NetClient net{};
+
+bool BeginConnect(const char* ipv4)
+{
+	// 진행 중이거나 결과를 가져오지 않은 접속 작업은 유지
+	if (net.connectThread != NULL)
+		return false;
+	if (ipv4 == nullptr || ipv4[0] == '\0' || strlen(ipv4) >= sizeof(net.connectIp) ||
+		net.sock != INVALID_SOCKET || net.pendingJoinSocket != INVALID_SOCKET)
+		return false;
+
+	strcpy_s(net.connectIp, sizeof(net.connectIp), ipv4);
+	net.quitEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (net.quitEvent == NULL)
+		return false;
+
+	net.connectDoneEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (net.connectDoneEvent == NULL) {
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
+		return false;
+	}
+
+	net.connectThread = CreateThread(NULL, 0, ConnectThread, &net, 0, NULL);
+	if (net.connectThread == NULL) {
+		CloseHandle(net.connectDoneEvent);
+		net.connectDoneEvent = NULL;
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
+		return false;
+	}
+	return true;
+}
+
+bool TakeJoinResult(JoinResult& outResult)
+{
+	if (net.connectThread == NULL)
+		return false;
+	// 접속 스레드의 종료 여부를 대기 없이 확인
+	if (WaitForSingleObject(net.connectThread, 0) != WAIT_OBJECT_0)
+		return false;
+
+	outResult = net.joinResult;
+	// 입장 성공 시 초기 패킷 적용 수와 보간 시간 기준 초기화
+	if (outResult.success) {
+		net.initialPacketsApplied = 0;
+		net.lastSnapshotTick = 0;
+		net.lastSnapshotTime = 0;
+		net.hasSnapshot = false;
+	}
+	CloseHandle(net.connectThread);
+	net.connectThread = NULL;
+	CloseHandle(net.connectDoneEvent);
+	net.connectDoneEvent = NULL;
+
+	// 성공한 연결의 종료 이벤트는 송수신 스레드가 계속 사용
+	if (!outResult.success) {
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
+	}
+	return true;
+}
 
 DWORD WINAPI ConnectThread(LPVOID arg)
 {
@@ -487,6 +548,183 @@ DWORD WINAPI SendThread(LPVOID arg)
 	client->disconnected = true;
 	SetEvent(client->quitEvent);
 	return 0;
+}
+
+// 수신 패킷을 월드와 원격 플레이어에 반영
+bool ProcessPackets(World* world)
+{
+	if (net.connectThread != NULL || net.sock == INVALID_SOCKET)
+		return true;
+	if (net.disconnected.load())
+		return false;
+	if (world == nullptr)
+		return true;
+
+	// 수신 큐를 지역 큐로 교환하고 잠금 밖에서 처리
+	std::queue<ReceivedPacket> packets;
+	EnterCriticalSection(&net.queueCS);
+	packets.swap(net.packets);
+	LeaveCriticalSection(&net.queueCS);
+
+	// 플레이어 좌표와 각도의 유효성, 슬롯과 이동 모드 범위 검사
+	auto isValidState = [](const PlayerState& state) {
+		return std::isfinite(state.x) && std::isfinite(state.y) && std::isfinite(state.z) &&
+			std::isfinite(state.yaw) && std::isfinite(state.pitch) &&
+			state.pitch >= -89.0f && state.pitch <= 89.0f &&
+			state.block_kind < 9 && state.flags <= 2;
+	};
+
+	bool packetError = false;
+	while (!packets.empty()) {
+		ReceivedPacket received = packets.front();
+		packets.pop();
+		PacketHeader header{};
+		memcpy(&header, received.data, sizeof(header));
+
+		const bool initialPacket = net.initialPacketsApplied < net.joinResult.initialPacketCount;
+		// 초기 동기화 중 블록 변경과 플레이어 추가 패킷만 허용
+		if (initialPacket && header.type != SC_BLOCK_CHANGE && header.type != SC_ADD_PLAYER) {
+			packetError = true;
+			break;
+		}
+
+		switch (header.type) {
+		case SC_ADD_PLAYER: {
+			if (header.size != sizeof(SC_ADD_PLAYER_PACKET)) {
+				packetError = true;
+				break;
+			}
+			SC_ADD_PLAYER_PACKET packet{};
+			memcpy(&packet, received.data, sizeof(packet));
+			if (packet.id >= MAX_PLAYERS || packet.has_moved > 1) {
+				packetError = true;
+				break;
+			}
+			if (packet.has_moved != 0 && !isValidState(packet.state)) {
+				packetError = true;
+				break;
+			}
+			if (packet.id == net.playerId) {
+				if (initialPacket)
+					packetError = true;
+				break;
+			}
+
+			// 해당 ID에 아직 없는 원격 캐릭터 생성
+			if (net.remotes[packet.id] == nullptr) {
+				net.remotes[packet.id] = new Character(world);
+				net.remotes[packet.id]->Init();
+			}
+			// has_moved가 설정된 경우 서버의 최초 상태 적용
+			if (packet.has_moved != 0) {
+				Character* remote = net.remotes[packet.id];
+				const PlayerState& state = packet.state;
+				remote->ApplyRemoteState(glm::vec3(state.x, state.y, state.z),
+					state.yaw, state.pitch, state.block_kind, state.flags);
+			}
+			break;
+		}
+		case SC_REMOVE_PLAYER: {
+			if (header.size != sizeof(SC_REMOVE_PLAYER_PACKET)) {
+				packetError = true;
+				break;
+			}
+			SC_REMOVE_PLAYER_PACKET packet{};
+			memcpy(&packet, received.data, sizeof(packet));
+			if (packet.id >= MAX_PLAYERS) {
+				packetError = true;
+				break;
+			}
+			if (packet.id == net.playerId)
+				break;
+
+			// 퇴장한 캐릭터와 해당 ID의 보간 기록 삭제
+			delete net.remotes[packet.id];
+			net.remotes[packet.id] = nullptr;
+			net.remoteStates[packet.id] = RemotePlayer{};
+			break;
+		}
+		case SC_SNAPSHOT: {
+			if (header.size < SNAPSHOT_BASE_SIZE || header.size > sizeof(SC_SNAPSHOT_PACKET)) {
+				packetError = true;
+				break;
+			}
+			SC_SNAPSHOT_PACKET packet{};
+			memcpy(&packet, received.data, header.size);
+			if (packet.count > MAX_PLAYERS - 1 ||
+				header.size != SNAPSHOT_BASE_SIZE + packet.count * sizeof(SnapshotEntry)) {
+				packetError = true;
+				break;
+			}
+			// 보간 버퍼에 저장하기 전 모든 플레이어 상태 검사
+			for (int i = 0; i < packet.count; ++i) {
+				const SnapshotEntry& entry = packet.players[i];
+				if (entry.id >= MAX_PLAYERS || !isValidState(entry.state)) {
+					packetError = true;
+					break;
+				}
+			}
+			if (packetError)
+				break;
+			// ID별 보간 버퍼에 서버 틱과 플레이어 상태 저장
+			for (int i = 0; i < packet.count; ++i) {
+				const SnapshotEntry& entry = packet.players[i];
+				if (entry.id != net.playerId && net.remotes[entry.id] != nullptr)
+					net.remoteStates[entry.id].Push(packet.tick, entry.state);
+			}
+			// 최신 스냅샷의 틱과 시각으로 보간 시간 기준 갱신
+			if (!net.hasSnapshot || packet.tick > net.lastSnapshotTick) {
+				net.lastSnapshotTick = packet.tick;
+				net.lastSnapshotTime = GetTickCount64();
+				net.hasSnapshot = true;
+			}
+			break;
+		}
+		case SC_BLOCK_CHANGE: {
+			if (header.size != sizeof(SC_BLOCK_CHANGE_PACKET)) {
+				packetError = true;
+				break;
+			}
+			SC_BLOCK_CHANGE_PACKET packet{};
+			memcpy(&packet, received.data, sizeof(packet));
+			const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
+			const int maxCoord = WORLD_MAX * ChunkWidth;
+			if (packet.x < minCoord || packet.x >= maxCoord ||
+				packet.z < minCoord || packet.z >= maxCoord ||
+				packet.y < 0 || packet.y >= ChunkHeight || packet.block_type > BlockType::BRICK) {
+				packetError = true;
+				break;
+			}
+			// 월드에 블록 변경 적용, 미생성 청크의 변경은 보류 목록에 보관
+			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type));
+			break;
+		}
+		default:
+			packetError = true;
+			break;
+		}
+
+		if (packetError)
+			break;
+
+		// 처리를 마친 초기 패킷만 적용 개수에 포함
+		if (initialPacket)
+			++net.initialPacketsApplied;
+	}
+
+	// 패킷 오류를 연결 끊김으로 표시하고 송수신 종료 요청
+	if (packetError) {
+		net.disconnected = true;
+		if (net.quitEvent != NULL)
+			SetEvent(net.quitEvent);
+		return false;
+	}
+	return !net.disconnected.load();
+}
+
+uint32_t InitialPacketsApplied()
+{
+	return net.initialPacketsApplied;
 }
 
 const std::vector<Character*>& Remotes()
