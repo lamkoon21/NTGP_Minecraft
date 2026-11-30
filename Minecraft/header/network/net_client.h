@@ -7,6 +7,7 @@
 #include "../protocol/protocol.h"
 
 class Character;
+class World;
 
 struct JoinResult
 {
@@ -30,6 +31,12 @@ bool BeginConnect(const char* ipv4);
 
 // 완료된 접속 결과를 한 번만 전달하고 전달 여부를 반환
 bool TakeJoinResult(JoinResult& outResult);
+
+// 수신 패킷을 게임 상태에 반영. 끊김 또는 패킷 오류 시 false 반환
+bool ProcessPackets(World* world);
+
+// 로딩 완료 판단에 사용할 초기 패킷 적용 수 반환
+uint32_t InitialPacketsApplied();
 
 DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
