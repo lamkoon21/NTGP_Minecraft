@@ -112,7 +112,7 @@ float opentolan_button[] = {
 	0.45f,   -0.25f, 0.0f,   1.0f, 0.0f, 0.0f,   0.475f, 0.85f,   // 우측 상단
 	0.45f,   -0.41f, 0.0f,   0.0f, 1.0f, 0.0f,   0.475f, 0.8f,    // 우측 하단
 	0.012f,  -0.41f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.8f,      // 좌측 하단
-	0.01f,  -0.25f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.85f      // 좌측 상단
+	0.012f,  -0.25f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.85f      // 좌측 상단
 };
 
 float quittotitle[] = {
@@ -402,13 +402,13 @@ public:
 			}
 			break;
 		case 13: // ENTER
-			if (select_pause_menu)
+			if (select_pause_menu == 1)
 			{
 				go_to_pause = false;
 				glEnable(GL_DEPTH_TEST);
 				glEnable(GL_CULL_FACE);
 			}
-			else
+			else if (select_pause_menu == -1)
 			{
 				select_pause_menu = 0;
 				go_to_pause = false;

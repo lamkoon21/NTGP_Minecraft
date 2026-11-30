@@ -137,8 +137,6 @@ int objRead::loadObj_normalize_center(const char* filename)
 
 void objRead::initBuffer(GLuint& VAO)
 {
-	GLuint VBO[3];
-
 	glGenVertexArrays(1, &VAO);
 	glGenBuffers(3, VBO);
 

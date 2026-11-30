@@ -16,6 +16,10 @@ struct JoinResult
 	int32_t seed = 0;
 	uint8_t tickRate = 0;
 	uint32_t initialPacketCount = 0;
+	bool hasSavedPos = false;
+	float savedX = 0.0f;
+	float savedY = 0.0f;
+	float savedZ = 0.0f;
 	uint8_t rejectReason = 0;
 	const char* errorMessage = "";
 };

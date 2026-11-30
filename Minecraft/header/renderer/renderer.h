@@ -39,7 +39,6 @@ public:
 
 
 Renderer::Renderer(unsigned int* VBO, Camera* camera, Character* player, const unsigned int& SCR_WIDTH, const unsigned int& SCR_HEIGHT) {
-    glGenVertexArrays(1, VBO);
     this->VBO = VBO;
     glGenVertexArrays(1, &VAO);
     this->camera = camera;
@@ -64,6 +63,8 @@ void Renderer::SetScreenSize(int screenWidth, int screenHeight)
 {
     this->screenWidth = screenWidth;
     this->screenHeight = screenHeight;
+    if (screenHeight > 0)
+        this->projection = glm::perspective(glm::radians(45.0f), (float)screenWidth / (float)screenHeight, 0.01f, 150.0f);
 }
 
 

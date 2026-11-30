@@ -51,6 +51,21 @@ void Character::Init()
     glGenBuffers(1, &VBO);
 }
 
+Character::~Character()
+{
+    for (int i = 0; i < 6; ++i)
+        glDeleteBuffers(3, characterReader[i].VBO);
+
+    glDeleteBuffers(1, &VBO);
+    glDeleteVertexArrays(1, &VAO_block);
+    glDeleteVertexArrays(1, &VAO_head);
+    glDeleteVertexArrays(1, &VAO_body);
+    glDeleteVertexArrays(1, &VAO_left_arm);
+    glDeleteVertexArrays(1, &VAO_right_arm);
+    glDeleteVertexArrays(1, &VAO_left_leg);
+    glDeleteVertexArrays(1, &VAO_right_leg);
+}
+
 void Character::RenderCollideBox(Shader* shader)
 {
     SRT(glm::vec3(1.0f), glm::vec3(0.0f), glm::vec3(0.0f), shader);
@@ -354,8 +369,10 @@ void Character::MouseWheelInput(int dir)
             block_kind -= 1;
             SetBlockVertices();
         }
-        else
+        else {
             block_kind = 8;
+            SetBlockVertices();
+        }
     }
     else
     {

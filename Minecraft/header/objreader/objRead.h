@@ -18,6 +18,7 @@ struct objRead {
 	float scaleAll;
 
 	float sizeX, sizeY, sizeZ;
+	GLuint VBO[3] = {};
 
 	int loadObj_normalize_center(const char* filename);
 
