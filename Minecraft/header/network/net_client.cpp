@@ -16,17 +16,6 @@ typedef struct ReceivedPacket
 	char data[MAX_PACKET_SIZE];
 } ReceivedPacket;
 
-struct JoinResult
-{
-	bool success = false;
-	uint8_t playerId = MAX_PLAYERS;
-	int32_t seed = 0;
-	uint8_t tickRate = 0;
-	uint32_t initialPacketCount = 0;
-	uint8_t rejectReason = 0;
-	const char* errorMessage = "";
-};
-
 typedef struct NetClient
 {
 	SOCKET sock = INVALID_SOCKET;
@@ -88,6 +77,28 @@ bool BeginConnect(const char* ipv4)
 		CloseHandle(net.quitEvent);
 		net.quitEvent = NULL;
 		return false;
+	}
+	return true;
+}
+
+bool TakeJoinResult(JoinResult& outResult)
+{
+	if (net.connectThread == NULL)
+		return false;
+	// 접속 스레드의 종료 여부를 대기 없이 확인
+	if (WaitForSingleObject(net.connectThread, 0) != WAIT_OBJECT_0)
+		return false;
+
+	outResult = net.joinResult;
+	CloseHandle(net.connectThread);
+	net.connectThread = NULL;
+	CloseHandle(net.connectDoneEvent);
+	net.connectDoneEvent = NULL;
+
+	// 성공한 연결의 종료 이벤트는 송수신 스레드가 계속 사용
+	if (!outResult.success) {
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
 	}
 	return true;
 }

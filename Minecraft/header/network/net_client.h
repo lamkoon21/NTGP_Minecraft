@@ -4,8 +4,20 @@
 #include <ws2tcpip.h> // 윈속2 확장 헤더
 #include <cstdint>
 #include <vector>
+#include "../protocol/protocol.h"
 
 class Character;
+
+struct JoinResult
+{
+	bool success = false;
+	uint8_t playerId = MAX_PLAYERS;
+	int32_t seed = 0;
+	uint8_t tickRate = 0;
+	uint32_t initialPacketCount = 0;
+	uint8_t rejectReason = 0;
+	const char* errorMessage = "";
+};
 
 // 원격 플레이어 목록 반환
 const std::vector<Character*>& Remotes();
@@ -15,6 +27,9 @@ void SendMove(const Character* player);
 
 // 메인 스레드에서 접속 작업을 시작하고, 시작 성공 여부를 반환
 bool BeginConnect(const char* ipv4);
+
+// 완료된 접속 결과를 한 번만 전달하고 전달 여부를 반환
+bool TakeJoinResult(JoinResult& outResult);
 
 DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
