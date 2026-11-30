@@ -47,6 +47,7 @@ typedef struct NetClient
 
 	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
+	HANDLE connectThread = NULL;
 	HANDLE connectDoneEvent = NULL;
 	HANDLE sendThread = NULL;
 	JoinResult joinResult;
@@ -58,6 +59,38 @@ typedef struct NetClient
 
 // 서버 접속 결과와 송수신 관리 정보를 저장하는 전역 변수
 static NetClient net{};
+
+bool BeginConnect(const char* ipv4)
+{
+	// 진행 중이거나 결과를 가져오지 않은 접속 작업은 유지
+	if (net.connectThread != NULL)
+		return false;
+	if (ipv4 == nullptr || ipv4[0] == '\0' || strlen(ipv4) >= sizeof(net.connectIp) ||
+		net.sock != INVALID_SOCKET || net.pendingJoinSocket != INVALID_SOCKET)
+		return false;
+
+	strcpy_s(net.connectIp, sizeof(net.connectIp), ipv4);
+	net.quitEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (net.quitEvent == NULL)
+		return false;
+
+	net.connectDoneEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
+	if (net.connectDoneEvent == NULL) {
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
+		return false;
+	}
+
+	net.connectThread = CreateThread(NULL, 0, ConnectThread, &net, 0, NULL);
+	if (net.connectThread == NULL) {
+		CloseHandle(net.connectDoneEvent);
+		net.connectDoneEvent = NULL;
+		CloseHandle(net.quitEvent);
+		net.quitEvent = NULL;
+		return false;
+	}
+	return true;
+}
 
 DWORD WINAPI ConnectThread(LPVOID arg)
 {
