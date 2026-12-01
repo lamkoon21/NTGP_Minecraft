@@ -123,20 +123,19 @@ BlockType World::GetBlockType(int x, int y, int z)
 	}
 }
 
-std::pair<int, int>  World::GetChunkPosFromWorldPos(glm::vec3 pos)
+std::pair<int, int> World::GetChunkPosFromWorldPos(glm::vec3 pos)
 {
-	std::pair<int, int> coord;
-	(pos.x >= 0) ? coord.first = static_cast<int>(pos.x) / ChunkWidth : coord.first = static_cast<int>(pos.x + 0.0001f) / ChunkWidth - 1;
-	(pos.z >= 0) ? coord.second = static_cast<int>(pos.z) / ChunkWidth : coord.second = static_cast<int>(pos.z + 0.0001f) / ChunkWidth - 1;
-	return coord;
+	return {
+		static_cast<int>(std::floor(pos.x / ChunkWidth)),
+		static_cast<int>(std::floor(pos.z / ChunkWidth))
+	};
 }
 
 std::pair<int, int> World::GetBlockPosFromWorldPos(glm::vec3 pos)
 {
-	std::pair<int, int> coord;
-	(pos.x >= 0) ? coord.first = coord.first = static_cast<int>(pos.x) % ChunkWidth : coord.first = static_cast<int>(pos.x + 0.0001f) % ChunkWidth - 1 + ChunkWidth;
-	(pos.z >= 0) ? coord.second = coord.second = static_cast<int>(pos.z) % ChunkWidth : coord.second = static_cast<int>(pos.z + 0.0001f) % ChunkWidth - 1 + ChunkWidth;
-	return coord;
+	int x = static_cast<int>(std::floor(pos.x));
+	int z = static_cast<int>(std::floor(pos.z));
+	return { (x % ChunkWidth + ChunkWidth) % ChunkWidth, (z % ChunkWidth + ChunkWidth) % ChunkWidth };
 }
 
 void World::Update()
@@ -199,9 +198,9 @@ void World::Init()
 
 int World::WorldPosIsSolid(glm::vec3 pos)
 {
-	int x = static_cast<int>(pos.x);
-	int y = static_cast<int>(pos.y);
-	int z = static_cast<int>(pos.z);
+	int x = static_cast<int>(std::floor(pos.x));
+	int y = static_cast<int>(std::floor(pos.y));
+	int z = static_cast<int>(std::floor(pos.z));
 
 	if (!IsBlockInWorld(x, y, z))
 		return 0; // AIR

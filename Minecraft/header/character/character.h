@@ -14,7 +14,7 @@ class World;
 class Character
 {
 private:
-    GLuint VAO_block, VAO_head, VAO_body, VAO_left_arm, VAO_right_arm, VAO_left_leg, VAO_right_leg;
+    GLuint VAO_block = 0, VAO_head = 0, VAO_body = 0, VAO_left_arm = 0, VAO_right_arm = 0, VAO_left_leg = 0, VAO_right_leg = 0;
     objRead characterReader[6];
     GLint HeadObj = characterReader[0].loadObj_normalize_center("resource/obj/character/character_head.obj");
     GLint BodyObj = characterReader[1].loadObj_normalize_center("resource/obj/character/character_body.obj");
@@ -22,7 +22,7 @@ private:
     GLint RightArmObj = characterReader[3].loadObj_normalize_center("resource/obj/character/character_right_arm.obj");
     GLint LeftLegObj = characterReader[4].loadObj_normalize_center("resource/obj/character/character_left_leg.obj");
     GLint RightLegObj = characterReader[5].loadObj_normalize_center("resource/obj/character/character_right_leg.obj");
-    unsigned int VBO;
+    unsigned int VBO = 0;
 
     const float CHARACTER_SPEED[3] = { 0.08f, 0.16f, 0.04f };
     const float MAX_SHAKE_DEG[3] = { 20.0f, 40.0f, 15.0f };
@@ -98,6 +98,7 @@ public:
     Character();
     Character(World* world);
     Character(World* world, glm::vec3 position);
+    ~Character();
 
     void Init();
     void RenderCollideBox(Shader* shader);

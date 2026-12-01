@@ -400,6 +400,10 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		result.seed = packet.seed;
 		result.tickRate = packet.tick_rate;
 		result.initialPacketCount = packet.initial_packet_count;
+		result.hasSavedPos = packet.has_saved_pos != 0;
+		result.savedX = packet.saved_x;
+		result.savedY = packet.saved_y;
+		result.savedZ = packet.saved_z;
 	} while (false);
 
 	if (!result.success) {

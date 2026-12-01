@@ -339,7 +339,6 @@ void StartMultiplayer()
 			return;
 		}
 		CreateWorld(pendingServerSeed);
-		renderer = Renderer(&VBO, &player->camera, player, screenWidth, screenHeight);
 		state = StartState::Loading;
 		return;
 
@@ -442,6 +441,7 @@ void InitBuffer()
 		player->Init();
 		world->Init();
 	*/
+	renderer = Renderer(&VBO, nullptr, nullptr, screenWidth, screenHeight);
 	gui.Init();
 	title.Init();
 	pause.Init();
@@ -512,7 +512,6 @@ void Keyboard(unsigned char key, int x, int y)
 				CreateWorld(dis(gen));
 
 				renderer.SetupGL();
-				renderer = Renderer(&VBO, &player->camera, player, screenWidth, screenHeight);
 				glutSetCursor(GLUT_CURSOR_NONE);
 			}
 		}
@@ -668,7 +667,6 @@ void Mouse(int button, int state, int x, int y)
 			CreateWorld(dis(gen));
 
 			renderer.SetupGL();
-			renderer = Renderer(&VBO, &player->camera, player, screenWidth, screenHeight);
 			glutSetCursor(GLUT_CURSOR_NONE);
 		}
 	}
