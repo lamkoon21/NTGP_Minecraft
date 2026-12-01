@@ -53,6 +53,7 @@ typedef struct NetClient
 
 	SOCKET pendingJoinSocket = INVALID_SOCKET;	// 입장 결과 승인 전 보관하는 소켓
 	uint8_t pendingJoinPlayerId = MAX_PLAYERS;	// 입장 결과 승인 전 보관하는 내 ID
+	bool closing = false;						// 연결 종료 요청 진행 여부
 
 } NetClient;
 
@@ -61,8 +62,9 @@ static NetClient net{};
 
 bool BeginConnect(const char* ipv4)
 {
-	// 진행 중이거나 결과를 가져오지 않은 접속 작업은 유지
-	if (net.connectThread != NULL)
+	// 진행 중이거나 정리되지 않은 접속 작업 유지
+	if (net.connectThread != NULL || net.closing ||
+		net.recvThread != NULL || net.sendThread != NULL || net.quitEvent != NULL)
 		return false;
 	if (ipv4 == nullptr || ipv4[0] == '\0' || strlen(ipv4) >= sizeof(net.connectIp) ||
 		net.sock != INVALID_SOCKET || net.pendingJoinSocket != INVALID_SOCKET)
@@ -729,6 +731,75 @@ bool ProcessPackets(World* world)
 uint32_t InitialPacketsApplied()
 {
 	return net.initialPacketsApplied;
+}
+
+void RequestDisconnect()
+{
+	// 진행 중인 접속이나 연결 자원이 없으면 요청 생략
+	if (net.connectThread == NULL && net.recvThread == NULL && net.sendThread == NULL &&
+		net.sock == INVALID_SOCKET && net.quitEvent == NULL)
+		return;
+
+	net.closing = true;
+	net.disconnected = true;
+	if (net.quitEvent != NULL)
+		SetEvent(net.quitEvent);
+}
+
+bool FinishDisconnect()
+{
+	if (!net.closing)
+		return true;
+
+	// 접속 스레드 종료를 먼저 확인한 뒤 송수신 스레드 종료 여부를 대기 없이 확인
+	HANDLE* threads[] = { &net.connectThread, &net.recvThread, &net.sendThread };
+	for (HANDLE* thread : threads) {
+		if (*thread != NULL && WaitForSingleObject(*thread, 0) != WAIT_OBJECT_0)
+			return false;
+	}
+
+	// 종료된 스레드와 이벤트 핸들, 소켓, 임계 영역 정리
+	HANDLE* handles[] = {
+		&net.connectThread, &net.connectDoneEvent,
+		&net.recvThread, &net.sendThread,
+		&net.sendEvent, &net.quitEvent
+	};
+	for (HANDLE* handle : handles) {
+		if (*handle != NULL) {
+			CloseHandle(*handle);
+			*handle = NULL;
+		}
+	}
+	if (net.sock != INVALID_SOCKET) {
+		closesocket(net.sock);
+		net.sock = INVALID_SOCKET;
+	}
+	if (net.sendCSInitialized) {
+		DeleteCriticalSection(&net.sendCS);
+		net.sendCSInitialized = false;
+	}
+	if (net.queueCSInitialized) {
+		DeleteCriticalSection(&net.queueCS);
+		net.queueCSInitialized = false;
+	}
+
+	// 수신 큐, 송신 버퍼, 원격 플레이어와 연결 상태 초기화
+	std::queue<ReceivedPacket>().swap(net.packets);
+	net.sendBuf.clear();
+	for (int i = 0; i < MAX_PLAYERS; ++i) {
+		delete net.remotes[i];
+		net.remotes[i] = nullptr;
+		net.remoteStates[i] = RemotePlayer{};
+	}
+	net.playerId = MAX_PLAYERS;
+	net.initialPacketsApplied = 0;
+	net.lastSnapshotTick = 0;
+	net.lastSnapshotTime = 0;
+	net.hasSnapshot = false;
+	net.disconnected = false;
+	net.joinResult = {};
+	net.closing = false;
+	return true;
 }
 
 const std::vector<Character*>& Remotes()
