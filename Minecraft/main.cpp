@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <vector>
+#include <iostream>
 
 std::random_device rd;
 std::mt19937 gen(rd());
@@ -364,6 +365,9 @@ void StartMultiplayer()
 		}
 		if (multi.applied_packet_count < multi.initial_packet_count)
 			return;
+
+		// 추가: 마지막 화면 갱신 전에 로딩이 끝나도 완료 출력 보장
+		std::cout << "\rLoading... 100%   " << std::endl;
 
 		// 초기 패킷을 모두 적용하면 로딩 화면을 닫고 게임 시작
 		state = StartState::Idle;

@@ -15,6 +15,7 @@
 #include "../stb_image/stb_image.h"
 #include <cstdint>
 #include <string>
+#include <iostream>
 
 float MUI_background[] = {
 	// 위치               // 컬러             // 텍스처 좌표
@@ -342,7 +343,8 @@ public:
 					/ initial_packet_count
 					);
 
-				statusText += " " + std::to_string(percent) + "%";
+				//statusText += " " + std::to_string(percent) + "%";
+				// 기존 진행률 비활성화
 			}
 		}
 		else
@@ -351,7 +353,18 @@ public:
 		}
 
 		if (!statusText.empty())
-			RenderStatusText(width, height, statusText);
+		{
+			if (is_loading)
+			{
+				// 기존에 만든 진행률 문자열을 콘솔의 같은 줄에 출력
+				std::cout << '\r' << statusText << "   " << std::flush;
+			}
+			else
+			{
+				// 로딩 외의 안내 메시지는 기존처럼 게임 창에 표시
+				RenderStatusText(width, height, statusText);
+			}
+		}
 	}
 
 	void UseTexture_multi(const char* key)
