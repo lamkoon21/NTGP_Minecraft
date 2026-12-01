@@ -588,6 +588,8 @@ void IdleFunction()
                 player->Update();
                 world->SetPlayerPos(player->camera.Position);
                 world->Update();
+				// 12/01 추가
+				UpdateRemotes();
 
                 // [미구현] 네트워크 갱신과 게임 중 연결 끊김 처리 (설계: IdleFunction 수정)
                 // net.Update()와 net.Disconnect()가 아직 없어서 주석으로 둔다.

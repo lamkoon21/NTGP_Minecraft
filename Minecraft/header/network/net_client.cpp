@@ -736,6 +736,61 @@ const std::vector<Character*>& Remotes()
 	return net.remotes;
 }
 
+void UpdateRemotes()
+{
+	// 갱신할 수 있는 상태인지 확인
+	if (!net.hasSnapshot ||
+		net.disconnected.load() ||
+		net.joinResult.tickRate == 0)
+	{
+		return;
+	}
+
+	// lastSnapshotTime과 동일한 시간 기준을 사용한다.
+	// 마지막 스냅샷 처리 후 경과 시간 계산
+	const ULONGLONG now = GetTickCount64();
+
+	const double elapsedSeconds =
+		static_cast<double>(now - net.lastSnapshotTime) / 1000.0;
+
+	// 현재 서버 틱 계산
+	// 마지막 스냡샷 + 경과 시간 * 서버 속도
+	const double estimatedServerTick =
+		static_cast<double>(net.lastSnapshotTick) +
+		elapsedSeconds * static_cast<double>(net.joinResult.tickRate);
+
+	// HTML 설계: 서버보다 2틱 이전 상태를 표시한다.
+	// 20 TPS에서는 100ms에 해당한다.
+	const double renderTick = estimatedServerTick - 2.0;
+
+
+	for (int id = 0; id < MAX_PLAYERS; ++id)
+	{
+		if (id == net.playerId)
+			continue;
+
+		// 원격 플레이어 마다 보간된 상태를 구함
+		Character* remote = net.remotes[id];
+
+		if (remote == nullptr)
+			continue;
+
+		PlayerState state{};
+
+		if (!net.remoteStates[id].Sample(renderTick, state))
+			continue;
+
+		// 계산한 상태를 캐릭터에 적용
+		remote->ApplyRemoteState(
+			glm::vec3(state.x, state.y, state.z),
+			state.yaw,
+			state.pitch,
+			state.block_kind,
+			state.flags
+		);
+	}
+}
+
 // 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
 void SendMove(const Character* player)
 {

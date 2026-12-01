@@ -48,3 +48,5 @@ DWORD WINAPI SendThread(LPVOID arg);
 bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent = NULL);
 bool FinishServerJoin(bool acceptJoin);
 
+// 메인 스레드의 고정 갱신에서 원격 캐릭터 상태를 적용한다.
+void UpdateRemotes();
