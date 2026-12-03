@@ -235,7 +235,7 @@ int World::WorldPosIsSolid(glm::vec3 pos)
 	}
 }
 
-void World::SetBlock(int x, int y, int z, BlockType type)
+void World::SetBlock(int x, int y, int z, BlockType type, bool updateMesh)
 {
 	// 청크 -19~19, 월드 좌표 -304~319, 높이 0~127
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
@@ -275,25 +275,35 @@ void World::SetBlock(int x, int y, int z, BlockType type)
 		return;
 
 	chunk->blocks[localX][y][localZ] = type;
-	chunk->ChangeMeshData();
+	changedChunks.insert(chunk);
 
-	// 경계의 블록을 바꾸면 이웃 청크의 보이는 면도 달라진다.
-	auto refreshNeighbor = [this](int cx, int cz)
+	// 경계 블록 변경으로 메시 갱신이 필요한 이웃 청크 등록
+	auto markNeighbor = [this](int cx, int cz)
 		{
 			auto neighbor = chunks.find({ cx, cz });
 			if (neighbor != chunks.end())
-				neighbor->second->ChangeMeshData();
+				changedChunks.insert(neighbor->second);
 		};
 
 	if (localX == 0)
-		refreshNeighbor(chunkX - 1, chunkZ);
+		markNeighbor(chunkX - 1, chunkZ);
 
 	if (localX == ChunkWidth - 1)
-		refreshNeighbor(chunkX + 1, chunkZ);
+		markNeighbor(chunkX + 1, chunkZ);
 
 	if (localZ == 0)
-		refreshNeighbor(chunkX, chunkZ - 1);
+		markNeighbor(chunkX, chunkZ - 1);
 
 	if (localZ == ChunkWidth - 1)
-		refreshNeighbor(chunkX, chunkZ + 1);
+		markNeighbor(chunkX, chunkZ + 1);
+
+	if (updateMesh)
+		UpdateChangedMeshes();
+}
+
+void World::UpdateChangedMeshes()
+{
+	for (Chunk* chunk : changedChunks)
+		chunk->ChangeMeshData();
+	changedChunks.clear();
 }

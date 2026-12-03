@@ -11,7 +11,7 @@ private:
 	unsigned int VAO, VBO;
 public:
 	void Init();
-	void Render(int screenWidth, int screenHeight);
+	void Render(int screenWidth, int screenHeight, bool showCrosshair = true);
 	void Render2(int screenWidth, int screenHeight, int n);
 };
 

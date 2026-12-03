@@ -711,8 +711,8 @@ bool ProcessPackets(World* world)
 				packetError = true;
 				break;
 			}
-			// 월드에 블록 변경 적용, 미생성 청크의 변경은 보류 목록에 보관
-			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type));
+			// 블록 변경은 순서대로 적용하고 메시 갱신은 수신 묶음 처리 후 진행
+			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type), false);
 			break;
 		}
 		default:
@@ -727,6 +727,9 @@ bool ProcessPackets(World* world)
 		if (initialPacket)
 			++net.initialPacketsApplied;
 	}
+
+	// 이번 수신 묶음에서 변경된 청크의 메시를 한 번씩 갱신
+	world->UpdateChangedMeshes();
 
 	// 패킷 오류를 연결 끊김으로 표시하고 송수신 종료 요청
 	if (packetError) {

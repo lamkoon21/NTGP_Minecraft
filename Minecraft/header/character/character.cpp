@@ -5,18 +5,58 @@
 #include "../chunk/chunk.h"
 
 
+float Character::GetCurrentHeight() const
+{
+    return IsCrouching() ? CROUCH_HEIGHT : CHARACTER_HEIGHT;
+}
+
+bool Character::CanStandUp() const
+{
+    if (world == nullptr)
+        return true;
+
+    constexpr float itv = 0.001f;
+    const glm::vec3 lower = Position + glm::vec3(-box_interval, CROUCH_HEIGHT, -box_interval);
+    const glm::vec3 upper = Position + glm::vec3(box_interval, CHARACTER_HEIGHT, box_interval);
+    const glm::ivec3 first(glm::floor(lower + glm::vec3(itv)));
+    const glm::ivec3 last(glm::floor(upper - glm::vec3(itv)));
+    for (int x = first.x; x <= last.x; ++x)
+        for (int y = first.y; y <= last.y; ++y)
+            for (int z = first.z; z <= last.z; ++z)
+                if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) == 2)
+                    return false;
+    return true;
+}
+
 void Character::PosUpdate()
 {
-    float ds = glm::sin(glm::radians(BodyYaw));
-    float dc = glm::cos(glm::radians(BodyYaw));
+    const float bodyRad = glm::radians(BodyYaw);
+    const float headRad = glm::radians(HeadYaw);
+    const float ds = glm::sin(bodyRad);
+    const float dc = glm::cos(bodyRad);
+    const glm::vec3 forward(dc, 0.0f, -ds);
+    const glm::vec3 right(ds, 0.0f, dc);
 
-    HeadPos = glm::vec3(Position.x, Position.y + 1.35f, Position.z);
-    BodyPos = glm::vec3(Position.x, Position.y + 0.675f, Position.z);
-    LeftArmPos = glm::vec3(Position.x - 0.33751f * ds, Position.y + 1.35f, Position.z - 0.33751f * dc);
-    RightArmPos = glm::vec3(Position.x + 0.33751f * ds, Position.y + 1.35f, Position.z + 0.33751f * dc);
-    LeftLegPos = glm::vec3(Position.x - 0.11251f * ds, Position.y + 0.675f, Position.z - 0.11251f * dc);
-    RightLegPos = glm::vec3(Position.x + 0.11251f * ds, Position.y + 0.675f, Position.z + 0.11251f * dc);
-    camera.Position = glm::vec3(Position.x + 0.22501f * glm::cos(glm::radians(HeadYaw)), Position.y + 1.575f, Position.z - 0.22501f * glm::sin(glm::radians(HeadYaw)));
+    const float crouch = IsCrouching() ? 1.0f : 0.0f;
+    const float crouchAngle = glm::radians(CROUCH_BODY_DEG * crouch);
+    const glm::vec3 torsoTop = Position + glm::vec3(0.0f, 1.35f - 0.18f * crouch, 0.0f);
+    BodyPos = torsoTop
+        - forward * (0.675f * glm::sin(crouchAngle))
+        - glm::vec3(0.0f, 0.675f * glm::cos(crouchAngle), 0.0f);
+
+    HeadPos = Position + glm::vec3(0.0f, 1.35f - 0.23625f * crouch, 0.0f);
+    LeftArmPos = torsoTop - right * 0.33751f;
+    RightArmPos = torsoTop + right * 0.33751f;
+
+    const glm::vec3 hipPos = Position - forward * (0.225f * crouch) + glm::vec3(0.0f, 0.675f, 0.0f);
+    LeftLegPos = hipPos - right * 0.11251f;
+    RightLegPos = hipPos + right * 0.11251f;
+
+    const float eyeHeight = 1.62f - 0.35f * crouch_amount;
+    camera.Position = glm::vec3(
+        Position.x + 0.22501f * glm::cos(headRad),
+        Position.y + eyeHeight,
+        Position.z - 0.22501f * glm::sin(headRad));
 }
 
 Character::Character() 
@@ -113,7 +153,8 @@ glm::mat4 Character::GetRightArmTransform() const
     // Lead outward while lifting, cross inward on the return stroke.
     const float sweep = glm::sin(2.0f * glm::pi<float>() * glm::sqrt(t));
     const float sideways = sweep * (sweep >= 0.0f ? 30.0f : 20.0f);
-    const float resting = blocks[block_kind] == BlockType::AIR ? -shake_deg : 18.0f - shake_deg * 0.5f;
+    const float resting = (blocks[block_kind] == BlockType::AIR ? -shake_deg : 18.0f - shake_deg * 0.5f)
+        - (IsCrouching() ? CROUCH_ARM_DEG : 0.0f);
     // Yaw remains independent of aim pitch; only the arm elevation follows aim.
     const float elevation = resting * (1.0f - stroke) + (90.0f + HeadPitch) * stroke;
     const float yaw = glm::radians(BodyYaw);
@@ -130,10 +171,16 @@ glm::mat4 Character::GetFirstPersonTransform(bool block) const
     const float t = GetSwingProgress();
     const float stroke = glm::sin(glm::pi<float>() * glm::sqrt(t));
     const float dip = glm::sin(glm::pi<float>() * t);
+    const float bobPhase = walk_dist * glm::pi<float>();
+    const float bobSin = glm::sin(bobPhase) * walk_bob;
+    const float bobCos = glm::abs(glm::cos(bobPhase) * walk_bob);
     // Camera-local coordinates: looking around cannot move the view model.
     glm::vec3 pos = block ? glm::vec3(0.70f, -0.77f, -1.05f) : glm::vec3(0.52f, -0.40f, -0.85f);
+    pos += glm::vec3(bobSin * 0.55f, -bobCos * 0.45f, 0.0f);
     pos += glm::vec3(-0.50f * stroke, -0.30f * dip, -0.12f * stroke);
     glm::mat4 model = glm::translate(glm::mat4(1.0f), pos);
+    model = glm::rotate(model, glm::radians(bobSin * 10.0f), glm::vec3(0, 0, 1));
+    model = glm::rotate(model, glm::radians(glm::abs(glm::cos(bobPhase - 0.2f) * walk_bob) * 12.0f), glm::vec3(1, 0, 0));
     // Camera-space attack only: turn the right hand inward from its resting pose.
     // The quick inward stroke and slower recovery follow the reference footage.
     // Positive roll brings the fingertips toward screen-left, not outward.
@@ -168,12 +215,13 @@ void Character::Render(Shader* shader)
     glBindVertexArray(VAO_head);
     glDrawArrays(GL_TRIANGLES, 0, HeadObj);
 
-    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), 0.0f), BodyPos, shader);
+    const float crouch = IsCrouching() ? 1.0f : 0.0f;
+    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(-CROUCH_BODY_DEG * crouch)), BodyPos, shader);
     glBindVertexArray(VAO_body);
     glDrawArrays(GL_TRIANGLES, 0, BodyObj);
 
     {
-        SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(shake_deg)), LeftArmPos, shader);
+        SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(shake_deg - CROUCH_ARM_DEG * crouch)), LeftArmPos, shader);
         glBindVertexArray(VAO_left_arm);
         glDrawArrays(GL_TRIANGLES, 0, LeftArmObj);
 
@@ -295,13 +343,15 @@ void Character::Input()
     if (!god_mode) {
         if (GetAsyncKeyState(VK_SHIFT) & 0x8000) // shift
             move_state = 2;
+        else if (move_state == 2 && !CanStandUp())
+            move_state = 2;
         else if (GetAsyncKeyState(VK_CONTROL) & 0x8000) // ctrl
             move_state = 1;
         else
             move_state = 0;
 
-        if ((GetAsyncKeyState(VK_SPACE) & 0x8000) && jump) { // space
-            speedY = 0.16f;
+        if ((GetAsyncKeyState(VK_SPACE) & 0x8000) && jump && jump_cooldown == 0) { // space
+            speedY = 0.160f;
             jump = false;
         }
     }
@@ -334,7 +384,10 @@ void Character::ClearInput()
 {
     dir_front = 0;
     dir_left = 0;
-    move_state = 0;
+    speedX = 0.0f;
+    speedZ = 0.0f;
+    if (CanStandUp())
+        move_state = 0;
     MouseInput(false, false);
 }
 
@@ -358,6 +411,8 @@ void Character::SpecialKeyboardInput(unsigned char key)
 
     if (key == GLUT_KEY_F1) {
         god_mode = !god_mode;
+        if (god_mode)
+            move_state = 0;
     }
 }
 
@@ -446,28 +501,74 @@ void Character::Update()
     if (god_mode)
         speed *= 5.0f;
 
-    speedX = (static_cast<float>(dir_front) * glm::cos(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::sin(glm::radians(HeadYaw))) * speed;
-    speedZ = (static_cast<float>(dir_front) * -glm::sin(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::cos(glm::radians(HeadYaw))) * speed;
+    const float targetSpeedX = (static_cast<float>(dir_front) * glm::cos(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::sin(glm::radians(HeadYaw))) * speed;
+    const float targetSpeedZ = (static_cast<float>(dir_front) * -glm::sin(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::cos(glm::radians(HeadYaw))) * speed;
     if (god_mode) {
+        speedX = targetSpeedX;
+        speedZ = targetSpeedZ;
         Position.x += speedX;
         Position.z += speedZ;
+    }
+    else {
+        const float accel = jump ? 0.22f : 0.08f;
+        speedX += (targetSpeedX - speedX) * accel;
+        speedZ += (targetSpeedZ - speedZ) * accel;
+        if (glm::abs(speedX) < 0.0005f) speedX = 0.0f;
+        if (glm::abs(speedZ) < 0.0005f) speedZ = 0.0f;
     }
 
     add_block_time -= 1.0f;
     del_block_time -= 1.0f;
+    if (jump_cooldown > 0)
+        --jump_cooldown;
 
+    const glm::vec3 prevPos = Position;
     if (!god_mode)
         PhysicsUpdate();
     else
         speedY = 0.0f;
 
+    constexpr float BOB_DIST_SCALE[3] = { 0.55f, 0.55f, 0.40f }; // 걷기, 달리기, 웅크리기
+    float targetBob = 0.0f;
+    if (!god_mode && jump) {
+        const float dx = Position.x - prevPos.x;
+        const float dz = Position.z - prevPos.z;
+        const float horizDist = glm::sqrt(dx * dx + dz * dz);
+        walk_dist += horizDist * BOB_DIST_SCALE[move_state];
+        if (walk_dist >= 2.0f)
+            walk_dist -= 2.0f;
+        targetBob = glm::min(horizDist * 1.4f, 0.12f);
+    }
+    walk_bob += (targetBob - walk_bob) * 0.15f;
+    if (walk_bob < 0.0001f)
+        walk_bob = 0.0f;
+
     // 일정 높이 아래로 떨어지면 기본 스폰 위치로 리스폰
     constexpr float RESPAWN_MIN_Y = -100.0f;
     if (Position.y < RESPAWN_MIN_Y) {
         Position = world->GetStartPos();
+        speedX = 0.0f;
         speedY = 0.0f;
+        speedZ = 0.0f;
         jump = false;
+        jump_cooldown = 0;
+        walk_bob = 0.0f;
     }
+
+    const float targetCrouch = IsCrouching() ? 1.0f : 0.0f;
+    crouch_amount += (targetCrouch - crouch_amount) * 0.25f;
+    if (crouch_amount < 0.001f)
+        crouch_amount = 0.0f;
+    else if (crouch_amount > 0.999f)
+        crouch_amount = 1.0f;
+
+    const bool sprinting = !god_mode && move_state == 1 && (speedX * speedX + speedZ * speedZ > 0.0004f);
+    const float targetSprintFov = sprinting ? 1.0f : 0.0f;
+    sprint_fov += (targetSprintFov - sprint_fov) * 0.15f;
+    if (sprint_fov < 0.001f)
+        sprint_fov = 0.0f;
+    else if (sprint_fov > 0.999f)
+        sprint_fov = 1.0f;
 
     BlockUpdate();
     PosUpdate();
@@ -475,20 +576,39 @@ void Character::Update()
 
 void Character::PhysicsUpdate()
 {
-    speedY -= GRAVITY_ACC * 0.001f;
+    speedY = (speedY - GRAVITY_ACC * 0.001f) * 0.993f;
     if (speedY < -MAX_SPEED)
         speedY = -MAX_SPEED;
 
+    const bool wasOnGround = jump;
     jump = false;
-    const float height = CHARACTER_HEIGHT;
+    const float height = GetCurrentHeight();
     const float itv = 0.001f;
+
+    constexpr float sneakSupportRadius = 0.18f;
+    auto hasFloorSupport = [&](const glm::vec3& pos) {
+        const int y = static_cast<int>(glm::floor(pos.y - 0.05f));
+        const int minX = static_cast<int>(glm::floor(pos.x - sneakSupportRadius + itv));
+        const int maxX = static_cast<int>(glm::floor(pos.x + sneakSupportRadius - itv));
+        const int minZ = static_cast<int>(glm::floor(pos.z - sneakSupportRadius + itv));
+        const int maxZ = static_cast<int>(glm::floor(pos.z + sneakSupportRadius - itv));
+        for (int x = minX; x <= maxX; ++x)
+            for (int z = minZ; z <= maxZ; ++z)
+                if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) == 2)
+                    return true;
+        return false;
+    };
+
+    const bool preventFall = (move_state == 2) && wasOnGround && hasFloorSupport(Position);
 
     // Resolve one axis at a time, so a wall cannot be mistaken for the floor.
     auto moveAxis = [&](int axis, float distance) {
-        const int steps = static_cast<int>(glm::ceil(glm::abs(distance) / 0.25f));
+        const float maxStep = (axis != 1 && preventFall) ? 0.01f : 0.25f;
+        const int steps = static_cast<int>(glm::ceil(glm::abs(distance) / maxStep));
         if (steps == 0) return;
         const float step = distance / steps;
         for (int i = 0; i < steps; ++i) {
+            const float prevAxisPos = Position[axis];
             Position[axis] += step;
             glm::vec3 lower = Position - glm::vec3(box_interval, 0.0f, box_interval);
             glm::vec3 upper = Position + glm::vec3(box_interval, height, box_interval);
@@ -512,10 +632,20 @@ void Character::PhysicsUpdate()
                     }
             if (collided) {
                 Position[axis] = corrected;
-                if (axis == 1) {
+                if (axis == 0) speedX = 0.0f;
+                else if (axis == 2) speedZ = 0.0f;
+                else if (axis == 1) {
+                    if (step < 0.0f && !wasOnGround)
+                        jump_cooldown = 4;
                     jump = step < 0.0f;
                     speedY = 0.0f;
                 }
+                break;
+            }
+            if (axis != 1 && preventFall && !hasFloorSupport(Position)) {
+                Position[axis] = prevAxisPos;
+                if (axis == 0) speedX = 0.0f;
+                else if (axis == 2) speedZ = 0.0f;
                 break;
             }
         }
@@ -623,7 +753,7 @@ void Character::BlockUpdate()
             const glm::vec3 blockMin = glm::floor(nextBlockPos);
             const glm::vec3 blockMax = blockMin + glm::vec3(1.0f);
             const glm::vec3 playerMin = Position - glm::vec3(box_interval, 0.0f, box_interval);
-            const glm::vec3 playerMax = Position + glm::vec3(box_interval, CHARACTER_HEIGHT, box_interval);
+            const glm::vec3 playerMax = Position + glm::vec3(box_interval, GetCurrentHeight(), box_interval);
             // Use the same standing bounds as PhysicsUpdate. Touching a face
             // is allowed; any volume overlap (including feet/head) is not.
             const bool overlapsPlayer =

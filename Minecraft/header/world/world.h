@@ -6,6 +6,7 @@
 #include "../block/blocktype.h"
 #include <map>
 #include <vector>
+#include <set>
 #include "../PerlinNoise-master/PerlinNoise.hpp"
 #include "../skybox/skybox.h"
 #include <tuple>
@@ -31,6 +32,8 @@ private:
 	std::map<std::pair<int, int>, 
 		std::map<std::tuple<int, int, int>, 
 		BlockType>> pendingBlocks;
+	// 블록 변경으로 메시 갱신이 필요한 청크를 중복 없이 보관
+	std::set<Chunk*> changedChunks;
 public:
 	std::map<std::pair<int, int>, Chunk*> chunks;
 	std::vector<Chunk*> activeChunks;
@@ -51,8 +54,11 @@ public:
 	int GetTerrainHeight(int x, int z);
 	glm::vec3 GetStartPos();
 	int WorldPosIsSolid(glm::vec3 pos);
-	// 월드 좌표의 블록 변경. 메인 스레드에서 호출한다.
-	void SetBlock(int x, int y, int z, BlockType type);
+	// 메인 스레드에서 블록 변경 적용 및 필요 시 메시 갱신
+	// updateMesh가 false이면 UpdateChangedMeshes() 호출까지 메시 갱신 보류
+	void SetBlock(int x, int y, int z, BlockType type, bool updateMesh = true);
+	// 변경된 청크와 경계 이웃의 메시를 한 번씩 갱신
+	void UpdateChangedMeshes();
 };
 
 

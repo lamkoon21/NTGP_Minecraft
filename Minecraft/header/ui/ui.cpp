@@ -16,17 +16,19 @@ void UI::Init()
 	glGenBuffers(1, &VBO);
 }
 
-void UI::Render(int screenWidth, int screenHeight)
+void UI::Render(int screenWidth, int screenHeight, bool showCrosshair)
 {
 	if (screenWidth <= 0 || screenHeight <= 0) return;
 
 	int midX = screenWidth / 2;
 	int midY = screenHeight / 2;
 
-	glScissor(midX - 1, midY - 13, 2, 26);
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-	glScissor(midX - 13, midY - 1, 26, 2);
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	if (showCrosshair) {
+		glScissor(midX - 1, midY - 13, 2, 26);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		glScissor(midX - 13, midY - 1, 26, 2);
+		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	}
 	//glDisable(GL_SCISSOR_TEST);
 
 	int u = HotbarScale(screenWidth, screenHeight);
