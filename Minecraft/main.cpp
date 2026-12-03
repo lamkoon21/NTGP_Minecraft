@@ -30,6 +30,15 @@ constexpr unsigned int multiTimerInterval = 50;
 static bool multiTimerActive = false;
 static bool multiplayerPlaying = false;
 static bool wasPlaying = false;
+static HWND gameWindow = NULL;
+
+// 게임 창이 현재 활성 상태이고 최소화되지 않았는지 확인
+static bool IsGameWindowFocused()
+{
+	return gameWindow != NULL &&
+		GetForegroundWindow() == gameWindow &&
+		!IsIconic(gameWindow);
+}
 
 // 마지막 이동 상태 확인 이후 실행한 고정 갱신 횟수
 static int moveSendStep = 0;
@@ -219,6 +228,7 @@ int main(int argc, char** argv)
 	glutInitWindowPosition(300, 150);
 
 	glutCreateWindow("Minecraft alpha 0.0.0");
+	gameWindow = GetActiveWindow();
 	glewExperimental = GL_TRUE;
 	if (glewInit() != GLEW_OK) {
 		std::cerr << "Unable to initialize GLEW ... exiting" << std::endl;
@@ -672,7 +682,7 @@ void IdleFunction()
 
     // 싱글은 일시정지 시 멈추고, 멀티는 일시정지 중에도 물리 및 원격 갱신 유지
     const bool simulating = title.game_start && (!pause.go_to_pause || multiplayerPlaying);
-    const bool acceptInput = title.game_start && !pause.go_to_pause;
+    const bool acceptInput = title.game_start && !pause.go_to_pause && IsGameWindowFocused();
     static bool wasAcceptingInput = false;
 
     if (simulating && wasPlaying) {
@@ -773,9 +783,9 @@ void SpecialKeyboard(int key, int x, int y)
 {
 	if (multi.is_open) multi.Input_specialkeyboard(key); // 멀티 IP 입력 화면
 
-	else if (title.game_start == false) title.Input_keyboard(key); // 타이틀
+	else if (title.game_start == false) title.Input_specialkeyboard(key); // 타이틀
 
-	else if (pause.go_to_pause) pause.Input_keyboard(key); // 게임 중 일시정지
+	else if (pause.go_to_pause) pause.Input_specialkeyboard(key); // 게임 중 일시정지
 
 	else player->SpecialKeyboardInput(key); // 게임 중
 
@@ -826,7 +836,7 @@ void Mouse(int button, int state, int x, int y)
 
 void MouseWheel(int button, int dir, int x, int y)
 {
-	if (title.game_start)
+	if (title.game_start && !pause.go_to_pause && player != nullptr)
 	{
 		player->MouseWheelInput(dir);
 	}

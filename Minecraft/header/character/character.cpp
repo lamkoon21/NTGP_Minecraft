@@ -306,7 +306,7 @@ void Character::Input()
         }
     }
     else {
-        if (GetAsyncKeyState(VK_CONTROL) & 0x8000) // ctrl
+        if (GetAsyncKeyState(VK_SHIFT) & 0x8000) // shift
             Position.y -= 0.3f;
 
         if (GetAsyncKeyState(VK_SPACE) & 0x8000) // space
@@ -460,6 +460,15 @@ void Character::Update()
         PhysicsUpdate();
     else
         speedY = 0.0f;
+
+    // 일정 높이 아래로 떨어지면 기본 스폰 위치로 리스폰
+    constexpr float RESPAWN_MIN_Y = -100.0f;
+    if (Position.y < RESPAWN_MIN_Y) {
+        Position = world->GetStartPos();
+        speedY = 0.0f;
+        jump = false;
+    }
+
     BlockUpdate();
     PosUpdate();
 }
@@ -522,44 +531,56 @@ void Character::BlockUpdate()
     selectblock = false;
     glm::vec3 headPos = camera.Position;
     glm::vec3 headDir = glm::normalize(camera.Front);
-    glm::vec3 delta_headDir = headDir * 0.1f;
 
-    for (int i = 1; i <= 50; i++)
-    {
-        if (world->WorldPosIsSolid(headPos + (delta_headDir * static_cast<float>(i))) == 2) {
+    constexpr float maxDist = 5.0f;
+    constexpr float farDist = 1e30f;
+    glm::ivec3 cell(glm::floor(headPos));
+    glm::ivec3 step(0);
+    glm::vec3 tMax(farDist);
+    glm::vec3 tDelta(farDist);
+
+    for (int axis = 0; axis < 3; ++axis) {
+        if (headDir[axis] > 0.0f) {
+            step[axis] = 1;
+            tDelta[axis] = 1.0f / headDir[axis];
+            tMax[axis] = (static_cast<float>(cell[axis] + 1) - headPos[axis]) * tDelta[axis];
+        }
+        else if (headDir[axis] < 0.0f) {
+            step[axis] = -1;
+            tDelta[axis] = -1.0f / headDir[axis];
+            tMax[axis] = (headPos[axis] - static_cast<float>(cell[axis])) * tDelta[axis];
+        }
+    }
+
+    // 광선이 가장 먼저 만나는 격자 면으로 한 칸씩 전진해 블록과 진입 방향 탐색
+    while (true) {
+        const glm::ivec3 prevCell = cell;
+        float dist = 0.0f;
+
+        if (tMax.x <= tMax.y && tMax.x <= tMax.z) {
+            dist = tMax.x;
+            tMax.x += tDelta.x;
+            cell.x += step.x;
+        }
+        else if (tMax.y <= tMax.z) {
+            dist = tMax.y;
+            tMax.y += tDelta.y;
+            cell.y += step.y;
+        }
+        else {
+            dist = tMax.z;
+            tMax.z += tDelta.z;
+            cell.z += step.z;
+        }
+
+        if (dist > maxDist)
+            break;
+
+        const glm::vec3 cellCenter = glm::vec3(cell) + glm::vec3(0.5f);
+        if (world->WorldPosIsSolid(cellCenter) == 2) {
             selectblock = true;
-            selectBlockPos = headPos + (delta_headDir * static_cast<float>(i));
-            glm::vec3 bp = headPos + (delta_headDir * static_cast<float>(i - 1));
-            
-            int sx, sy, sz;
-            (selectBlockPos.x >= 0) ? sx = static_cast<int>(selectBlockPos.x) : sx = static_cast<int>(selectBlockPos.x + 0.0001f) - 1;
-            (selectBlockPos.y >= 0) ? sy = static_cast<int>(selectBlockPos.y) : sy = static_cast<int>(selectBlockPos.y + 0.0001f) - 1;
-            (selectBlockPos.z >= 0) ? sz = static_cast<int>(selectBlockPos.z) : sz = static_cast<int>(selectBlockPos.z + 0.0001f) - 1;
-
-            int bx, by, bz;
-            (bp.x >= 0) ? bx = static_cast<int>(bp.x) : bx = static_cast<int>(bp.x + 0.0001f) - 1;
-            (bp.y >= 0) ? by = static_cast<int>(bp.y) : by = static_cast<int>(bp.y + 0.0001f) - 1;
-            (bp.z >= 0) ? bz = static_cast<int>(bp.z) : bz = static_cast<int>(bp.z + 0.0001f) - 1;
-
-            if (sx > bx) {
-                nextBlockPos = selectBlockPos + glm::vec3(-1.0f, 0.0f, 0.0f);
-            }
-            else if (sx < bx) {
-                nextBlockPos = selectBlockPos + glm::vec3(1.0f, 0.0f, 0.0f);
-            }
-            else if (sy > by) {
-                nextBlockPos = selectBlockPos + glm::vec3(0.0f, -1.0f, 0.0f);
-            }
-            else if (sy < by) {
-                nextBlockPos = selectBlockPos + glm::vec3(0.0f, 1.0f, 0.0f);
-            }
-            else if (sz > bz) {
-                nextBlockPos = selectBlockPos + glm::vec3(0.0f, 0.0f, -1.0f);
-            }
-            else if (sz < bz) {
-                nextBlockPos = selectBlockPos + glm::vec3(0.0f, 0.0f, 1.0f);
-            }
-
+            selectBlockPos = cellCenter;
+            nextBlockPos = glm::vec3(prevCell) + glm::vec3(0.5f);
             break;
         }
     }

@@ -416,7 +416,13 @@ public:
 				go_to_title = true;
 			}
 			break;
+		}
+	}
 
+	void Input_specialkeyboard(int key)
+	{
+		switch (key)
+		{
 		case GLUT_KEY_UP:
 			if (select_pause_menu == 0)
 				select_pause_menu = 1;

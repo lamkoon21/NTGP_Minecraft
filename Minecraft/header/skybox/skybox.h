@@ -8,10 +8,11 @@
 
 class Skybox
 {
-	GLuint VAO;
+	GLuint VAO = 0;
 	objRead skyboxReader;
 	GLint SkyboxObj = skyboxReader.loadObj_normalize_center("resource/obj/skybox.obj");
 public:
+	~Skybox();
 	void Init();
 	void Render();
 };

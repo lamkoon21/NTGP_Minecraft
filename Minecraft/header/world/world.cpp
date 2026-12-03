@@ -187,8 +187,19 @@ int World::GetTerrainHeight(int x, int z)
 
 glm::vec3 World::GetStartPos()
 {
-	float startHeight = chunks.find({ 0, 0 })->second->terrainHeight[ChunkWidth / 2][ChunkWidth / 2] + 0.5f;
-	return glm::vec3(static_cast<float>(ChunkWidth / 2) + 0.5f, startHeight, static_cast<float>(ChunkWidth / 2) + 0.5f);
+	const int spawnX = ChunkWidth / 2;
+	const int spawnZ = ChunkWidth / 2;
+	Chunk* startChunk = chunks.find({ 0, 0 })->second;
+
+	// 스폰 열에서 가장 높은 블록 바로 위 높이를 구하고, 전부 공기면 기본 지형 위 사용
+	float startHeight = static_cast<float>(startChunk->terrainHeight[spawnX][spawnZ]) + 1.0f;
+	for (int y = ChunkHeight - 1; y >= 0; --y) {
+		if (startChunk->blocks[spawnX][y][spawnZ] != BlockType::AIR) {
+			startHeight = static_cast<float>(y) + 1.0f;
+			break;
+		}
+	}
+	return glm::vec3(static_cast<float>(spawnX) + 0.5f, startHeight, static_cast<float>(spawnZ) + 0.5f);
 }
 
 void World::Init()

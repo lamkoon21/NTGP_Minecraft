@@ -1,5 +1,11 @@
-#include "skybox.h"
+﻿#include "skybox.h"
 
+
+Skybox::~Skybox()
+{
+	glDeleteBuffers(3, skyboxReader.VBO);
+	glDeleteVertexArrays(1, &VAO);
+}
 
 void Skybox::Init()
 {
