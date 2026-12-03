@@ -30,6 +30,14 @@ const std::vector<Character*>& Remotes();
 // 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
 void SendMove(const Character* player);
 
+// 추가
+// 내 위치, 시선, 슬롯, 이동 모드가 바뀌었으면 이동 패킷을 송신 버퍼에 등록한다.
+void QueueMove(const Character* player);
+
+// 한 칸의 블록 변경을 송신 버퍼에 등록한다.
+// x, y, z는 월드 좌표이고, blockType은 변경 후의 실제 블록 종류다.
+void QueueBlockChange(int x, int y, int z, uint8_t blockType);
+
 // 메인 스레드에서 접속 작업을 시작하고, 시작 성공 여부를 반환
 bool BeginConnect(const char* ipv4);
 

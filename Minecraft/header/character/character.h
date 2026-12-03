@@ -118,6 +118,11 @@ public:
     // ApplyRemoteState 선언 - 수정(11/20)
     void ApplyRemoteState(const glm::vec3& pos,
         float yaw, float pitch, int block, int flags);
+
+    // 추가
+    // 이동 패킷에 넣을 현재 이동 모드를 반환한다.
+    // 0 = 걷기, 1 = 달리기, 2 = 웅크리기
+    int GetMoveState() const { return move_state; }
 };
 
 

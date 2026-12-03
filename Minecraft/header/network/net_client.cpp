@@ -44,6 +44,13 @@ typedef struct NetClient
 	bool sendCSInitialized = false;	// 연결 해제 시 송신 임계 영역 정리 여부 확인
 	std::vector<char> sendBuf;
 
+	//추가
+	// 송신 버퍼에 마지막으로 등록한 내 상태. 다음 이동 패킷과 비교할 때 사용한다.
+	PlayerState lastQueuedMove{};
+
+	// 첫 등록 전에는 비교 대상이 없으므로 무조건 첫 상태를 등록한다.
+	bool hasQueuedMove = false;
+
 	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
 	HANDLE connectThread = NULL;
@@ -108,6 +115,9 @@ bool TakeJoinResult(JoinResult& outResult)
 		net.lastSnapshotTick = 0;
 		net.lastSnapshotTime = 0;
 		net.hasSnapshot = false;
+		//추가
+		// 새 접속의 첫 상태는 이전 접속의 마지막 상태와 같아도 서버에 알려야 한다.
+		net.hasQueuedMove = false;
 	}
 	CloseHandle(net.connectThread);
 	net.connectThread = NULL;
@@ -863,7 +873,7 @@ void UpdateRemotes()
 }
 
 // 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
-void SendMove(const Character* player)
+/*void SendMove(const Character* player)
 {
 	// 싱글플레이, 연결 끊김, 플레이어가 없는 경우에는 보내지 않는다.
 	if (player == nullptr ||
@@ -888,7 +898,7 @@ void SendMove(const Character* player)
 	{
 		net.disconnected = true;
 	}
-}
+}*/
 
 bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent)
 {
