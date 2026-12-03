@@ -557,26 +557,29 @@ void Character::BlockUpdate()
             Chunk* chunk = world->chunks.find({ chunkPos.first, chunkPos.second })->second;
             std::pair<int, int> blockPos = world->GetBlockPosFromWorldPos(selectBlockPos);
             int by = static_cast<int>(selectBlockPos.y);
-            chunk->blocks[blockPos.first][by][blockPos.second] = BlockType::AIR;
-            // 추가: 파괴한 칸의 월드 좌표와 AIR를 송신 큐에 등록한다.
-            QueueBlockChange(chunkPos.first * ChunkWidth + blockPos.first,
-                by, chunkPos.second * ChunkWidth + blockPos.second, BlockType::AIR);
-            chunk->ChangeMeshData();
-            del_block_time = 15.0f;
+            const int worldX = chunkPos.first * ChunkWidth + blockPos.first;
+            const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
 
-            if (blockPos.first == 0 && world->chunks.find({ chunkPos.first - 1, chunkPos.second }) != world->chunks.end()) {
-                //world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->blocks[15][by][blockPos.second] = BlockType::AIR;
-                world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->ChangeMeshData();
+            // 멀티플레이에서는 요청만 등록하고 서버 결과로 반영, 싱글플레이에서는 즉시 파괴
+            if (!QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR))) {
+                chunk->blocks[blockPos.first][by][blockPos.second] = BlockType::AIR;
+                chunk->ChangeMeshData();
+
+                if (blockPos.first == 0 && world->chunks.find({ chunkPos.first - 1, chunkPos.second }) != world->chunks.end()) {
+                    //world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->blocks[15][by][blockPos.second] = BlockType::AIR;
+                    world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->ChangeMeshData();
+                }
+                if (blockPos.first == 15 && world->chunks.find({ chunkPos.first + 1, chunkPos.second }) != world->chunks.end()) {
+                    world->chunks.find({ chunkPos.first + 1, chunkPos.second })->second->ChangeMeshData();
+                }
+                if (blockPos.second == 0 && world->chunks.find({ chunkPos.first, chunkPos.second - 1 }) != world->chunks.end()) {
+                    world->chunks.find({ chunkPos.first, chunkPos.second - 1 })->second->ChangeMeshData();
+                }
+                if (blockPos.second == 15 && world->chunks.find({ chunkPos.first, chunkPos.second + 1 }) != world->chunks.end()) {
+                    world->chunks.find({ chunkPos.first, chunkPos.second + 1 })->second->ChangeMeshData();
+                }
             }
-            if (blockPos.first == 15 && world->chunks.find({ chunkPos.first + 1, chunkPos.second }) != world->chunks.end()) {
-                world->chunks.find({ chunkPos.first + 1, chunkPos.second })->second->ChangeMeshData();
-            }
-            if (blockPos.second == 0 && world->chunks.find({ chunkPos.first, chunkPos.second - 1 }) != world->chunks.end()) {
-                world->chunks.find({ chunkPos.first, chunkPos.second - 1 })->second->ChangeMeshData();
-            }
-            if (blockPos.second == 15 && world->chunks.find({ chunkPos.first, chunkPos.second + 1 }) != world->chunks.end()) {
-                world->chunks.find({ chunkPos.first, chunkPos.second + 1 })->second->ChangeMeshData();
-            }
+            del_block_time = 15.0f;
         }
     }
 
@@ -607,12 +610,10 @@ void Character::BlockUpdate()
                 const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
                 const BlockType type = blocks[block_kind];
 
-                // 내 화면에 먼저 설치한다. 청크 경계라면 SetBlock이 이웃 메시도 갱신한다.
-                world->SetBlock(worldX, by, worldZ, type);
+                // 멀티플레이에서는 요청만 등록하고 서버 결과로 반영, 싱글플레이에서는 즉시 설치
+                if (!QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type)))
+                    world->SetBlock(worldX, by, worldZ, type);
 
-                // 같은 월드 좌표와 실제 블록 종류를 서버에 보낼 수 있도록 등록한다.
-                QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type));
-                chunk->ChangeMeshData();
                 add_block_time = 15.0f;
                 if (hand_swing_ticks == 0)
                     hand_swing_ticks = HAND_SWING_TICKS;

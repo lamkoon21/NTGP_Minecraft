@@ -974,9 +974,13 @@ void QueueMove(const Character* player)
 	}
 }
 
-// 로컬에서 실제로 파괴하거나 설치한 한 칸의 변경을 서버에 보낼 수 있도록 등록한다.
-void QueueBlockChange(int x, int y, int z, uint8_t blockType)
+// 멀티플레이에서 한 칸의 블록 변경 요청을 송신 버퍼에 등록하고 처리 여부 반환
+bool QueueBlockChange(int x, int y, int z, uint8_t blockType)
 {
+	// 멀티플레이 연결 상태가 아니면 로컬 월드에서 바로 변경하도록 false 반환
+	if (net.sock == INVALID_SOCKET || net.closing)
+		return false;
+
 	// 기존 수신 처리와 같은 월드 좌표 범위를 사용한다. 상한은 포함하지 않는다.
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
 	const int maxCoord = WORLD_MAX * ChunkWidth;
@@ -986,7 +990,7 @@ void QueueBlockChange(int x, int y, int z, uint8_t blockType)
 		y < 0 || y >= ChunkHeight ||
 		blockType > BlockType::BRICK)
 	{
-		return;
+		return true;
 	}
 
 	CS_BLOCK_CHANGE_PACKET packet{};
@@ -997,6 +1001,7 @@ void QueueBlockChange(int x, int y, int z, uint8_t blockType)
 
 	// 같은 칸도 '파괴 → 다시 설치'할 수 있으므로 변경이 일어난 순서대로 등록한다.
 	QueuePacketBytes(&packet, sizeof(packet));
+	return true;
 }
 
 bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent)

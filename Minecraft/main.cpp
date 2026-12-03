@@ -22,6 +22,8 @@ std::uniform_int_distribution<int> dis(0, 1000);
 
 //서버로부터 받은 월드 시드
 int pendingServerSeed = 0;
+static bool pendingHasSavedPos = false;
+static glm::vec3 pendingSavedPos(0.0f);
 HANDLE serverJoinThread = NULL;
 HANDLE serverJoinCancelEvent = NULL;
 constexpr unsigned int multiTimerInterval = 50;
@@ -79,7 +81,7 @@ void MouseWheel(int button, int dir, int x, int y);
 
 //-----------------------------------
 //CreateWorld() 함수 선언
-void CreateWorld(int seed);
+void CreateWorld(int seed, bool hasSavedPos = false, glm::vec3 savedPos = glm::vec3(0.0f));
 
 // 기존 월드와 플레이어가 존재하는 지 
 // 검사하기 위해 nullptr로 초기화
@@ -235,14 +237,17 @@ int main(int argc, char** argv)
 		serverJoinCancelEvent = NULL;
 	}
 
-	// TODO: 네트워크 종료 API가 구현되면 여기에서
-	// 승인된 연결의 송수신 스레드와 소켓 등을 정리한다.
+	// 창 종료 시 진행 중인 네트워크 연결 종료 요청 후 최대 1초 동안 정리 대기
+	RequestDisconnect();
+	const ULONGLONG disconnectDeadline = GetTickCount64() + 1000;
+	while (!FinishDisconnect() && GetTickCount64() < disconnectDeadline)
+		Sleep(10);
 
 	return 0;
 }
 
 //CreateWorld() 함수 정의
-void CreateWorld(int seed)
+void CreateWorld(int seed, bool hasSavedPos, glm::vec3 savedPos)
 {
 	// 기존 플레이어 삭제
 	if (player != nullptr)
@@ -264,11 +269,15 @@ void CreateWorld(int seed)
 	world->Init();
 
 	// 새로운 플레이어 생성
-	player = new Character(world);
+	const bool useSavedPos = hasSavedPos &&
+		std::isfinite(savedPos.x) && std::isfinite(savedPos.y) && std::isfinite(savedPos.z);
+	player = useSavedPos ? new Character(world, savedPos) : new Character(world);
 	player->Init();
 
 	// 플레이어 위치 설정
 	world->SetPlayerPos(player->camera.Position);
+	if (useSavedPos)
+		world->Update();
 
 	// Renderer의 플레이어 참조 갱신
 	renderer.camera = &player->camera;
@@ -307,13 +316,16 @@ void StartMultiplayer()
 
 	case StartState::Connecting:
 	{
+		if (multi.message != "Connecting...")
+		{
+			state = StartState::Idle;
+			return;
+		}
 		JoinResult result;
 		if (!TakeJoinResult(result))
 			return;
 
 		state = StartState::Idle;
-		if (multi.message != "Connecting...")
-			return;
 		if (!result.success)
 		{
 			multi.Open("Connection Failed");
@@ -323,6 +335,8 @@ void StartMultiplayer()
 
 		// 서버 시드와 초기 패킷 개수 저장 후 로딩 화면 표시
 		pendingServerSeed = result.seed;
+		pendingHasSavedPos = result.hasSavedPos;
+		pendingSavedPos = glm::vec3(result.savedX, result.savedY, result.savedZ);
 		multi.message.clear();
 		multi.is_loading = true;
 		multi.initial_packet_count = result.initialPacketCount;
@@ -348,7 +362,7 @@ void StartMultiplayer()
 			glutPostRedisplay();
 			return;
 		}
-		CreateWorld(pendingServerSeed);
+		CreateWorld(pendingServerSeed, pendingHasSavedPos, pendingSavedPos);
 		state = StartState::Loading;
 		return;
 
