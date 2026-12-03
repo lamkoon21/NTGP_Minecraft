@@ -44,6 +44,13 @@ typedef struct NetClient
 	bool sendCSInitialized = false;	// 연결 해제 시 송신 임계 영역 정리 여부 확인
 	std::vector<char> sendBuf;
 
+	//추가
+	// 송신 버퍼에 마지막으로 등록한 내 상태. 다음 이동 패킷과 비교할 때 사용한다.
+	PlayerState lastQueuedMove{};
+
+	// 첫 등록 전에는 비교 대상이 없으므로 무조건 첫 상태를 등록한다.
+	bool hasQueuedMove = false;
+
 	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
 	HANDLE connectThread = NULL;
@@ -108,6 +115,9 @@ bool TakeJoinResult(JoinResult& outResult)
 		net.lastSnapshotTick = 0;
 		net.lastSnapshotTime = 0;
 		net.hasSnapshot = false;
+		//추가
+		// 새 접속의 첫 상태는 이전 접속의 마지막 상태와 같아도 서버에 알려야 한다.
+		net.hasQueuedMove = false;
 	}
 	CloseHandle(net.connectThread);
 	net.connectThread = NULL;
@@ -865,29 +875,128 @@ void UpdateRemotes()
 // 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
 void SendMove(const Character* player)
 {
-	// 싱글플레이, 연결 끊김, 플레이어가 없는 경우에는 보내지 않는다.
-	if (player == nullptr ||
-		net.sock == INVALID_SOCKET ||
-		net.disconnected.load())
+	// 기존 호출도 송신 큐를 거쳐 SendThread에서 전송한다.
+	QueueMove(player);
+}
+
+// 이동·블록 패킷의 바이트를 송신 버퍼에 복사하고 SendThread를 깨운다.
+// 메인 스레드에서 호출하며, true는 버퍼 등록과 이벤트 통지가 성공했다는 뜻이다.
+static bool QueuePacketBytes(const void* packet, std::size_t size)
+{
+	// 접속 스레드가 자원을 준비 중이거나 종료 정리가 시작됐으면 등록하지 않는다.
+	// 접속 스레드가 사용하는 자원을 읽기 전에 connectThread부터 확인한다.
+	if (net.connectThread != NULL || net.closing ||
+		net.disconnected.load() || net.sock == INVALID_SOCKET ||
+		net.sendThread == NULL || !net.sendCSInitialized ||
+		net.sendEvent == NULL || net.quitEvent == NULL)
+	{
+		return false;
+	}
+
+	// 대기 시간 0으로 종료 이벤트를 확인한다.
+	// WAIT_TIMEOUT이면 아직 종료 신호가 없으므로 등록을 계속한다.
+	if (WaitForSingleObject(net.quitEvent, 0) != WAIT_TIMEOUT)
+		return false;
+
+	const char* bytes = static_cast<const char*>(packet);
+
+	// SendThread도 sendBuf를 가져가므로 복사하는 동안만 잠근다.
+	// 호출자가 만든 지역 패킷은 함수가 끝나면 사라지지만, 복사한 바이트는 남는다.
+	EnterCriticalSection(&net.sendCS);
+	try {
+		net.sendBuf.insert(net.sendBuf.end(), bytes, bytes + size);
+	}
+	catch (...) {
+		// vector 확장 중 예외가 나도 임계영역이 잠긴 채 남지 않게 한다.
+		LeaveCriticalSection(&net.sendCS);
+		throw;
+	}
+	LeaveCriticalSection(&net.sendCS);
+
+	// 버퍼 등록을 마친 뒤 SendThread에 알린다.
+	// SendThread는 버퍼를 가져와 임계영역 밖에서 소켓으로 전송한다.
+	if (!SetEvent(net.sendEvent)) {
+		net.disconnected = true;
+		SetEvent(net.quitEvent);
+		return false;
+	}
+
+	return true;
+}
+
+// 내 캐릭터의 현재 상태를 수집하고, 마지막 등록 상태와 달라졌을 때만 큐에 넣는다.
+void QueueMove(const Character* player)
+{
+	if (player == nullptr)
+		return;
+
+	CS_MOVE_PLAYER_PACKET packet{};
+	PlayerState& s = packet.state;
+
+	// 위치는 캐릭터의 발 위치, 시선은 카메라의 각도를 사용한다.
+	s.x = player->Position.x;
+	s.y = player->Position.y;
+	s.z = player->Position.z;
+	s.yaw = player->camera.Yaw;
+	s.pitch = player->camera.Pitch;
+
+	// 패킷에 넣기 전에 좌표·각도와 슬롯·이동 모드의 유효 범위를 확인한다.
+	const int mode = player->GetMoveState();
+	if (!std::isfinite(s.x) || !std::isfinite(s.y) ||
+		!std::isfinite(s.z) || !std::isfinite(s.yaw) ||
+		!std::isfinite(s.pitch) || s.pitch < -89.0f || s.pitch > 89.0f ||
+		player->block_kind < 0 || player->block_kind >= 9 ||
+		mode < 0 || mode > 2)
 	{
 		return;
 	}
 
-	CS_MOVE_PLAYER_PACKET packet{};
+	// 이동 패킷의 block_kind에는 손에 든 슬롯 번호(0~8)가 들어간다.
+	s.block_kind = static_cast<uint8_t>(player->block_kind);
+	s.flags = static_cast<uint8_t>(mode);
 
-	packet.state.x = player->Position.x;
-	packet.state.y = player->Position.y;
-	packet.state.z = player->Position.z;
-	packet.state.yaw = player->camera.Yaw;
-	packet.state.pitch = player->camera.Pitch;
-	packet.state.block_kind =
-		static_cast<uint8_t>(player->block_kind);
-
-	// 부분 송신 처리는 공통 SendPacket()이 담당한다.
-	if (!SendPacket(net.sock, &packet))
+	// 제자리에 있어도 시선·슬롯·이동 모드가 바뀌면 서버에 알려야 한다.
+	// 그래서 위치만 비교하지 않고 패킷에 들어가는 모든 필드를 비교한다.
+	const PlayerState& prev = net.lastQueuedMove;
+	if (net.hasQueuedMove &&
+		s.x == prev.x && s.y == prev.y && s.z == prev.z &&
+		s.yaw == prev.yaw && s.pitch == prev.pitch &&
+		s.block_kind == prev.block_kind && s.flags == prev.flags)
 	{
-		net.disconnected = true;
+		return;
 	}
+
+	// 등록에 성공했을 때만 비교 기준을 갱신한다.
+	// 실패했다면 다음 호출에서 같은 상태를 다시 등록할 수 있다.
+	if (QueuePacketBytes(&packet, sizeof(packet))) {
+		net.lastQueuedMove = s;
+		net.hasQueuedMove = true;
+	}
+}
+
+// 로컬에서 실제로 파괴하거나 설치한 한 칸의 변경을 서버에 보낼 수 있도록 등록한다.
+void QueueBlockChange(int x, int y, int z, uint8_t blockType)
+{
+	// 기존 수신 처리와 같은 월드 좌표 범위를 사용한다. 상한은 포함하지 않는다.
+	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
+	const int maxCoord = WORLD_MAX * ChunkWidth;
+
+	if (x < minCoord || x >= maxCoord ||
+		z < minCoord || z >= maxCoord ||
+		y < 0 || y >= ChunkHeight ||
+		blockType > BlockType::BRICK)
+	{
+		return;
+	}
+
+	CS_BLOCK_CHANGE_PACKET packet{};
+	packet.x = x;
+	packet.y = y;
+	packet.z = z;
+	packet.block_type = blockType;
+
+	// 같은 칸도 '파괴 → 다시 설치'할 수 있으므로 변경이 일어난 순서대로 등록한다.
+	QueuePacketBytes(&packet, sizeof(packet));
 }
 
 bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent)
