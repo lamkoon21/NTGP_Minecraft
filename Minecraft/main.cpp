@@ -112,6 +112,8 @@ void UpdateMenu()
 		if (serverJoinThread != NULL)
 			SetEvent(serverJoinCancelEvent);
 
+		RequestDisconnect();
+
 		title.go_to_multi = false;
 		title.game_start = false;
 		title.select_menu = 0;

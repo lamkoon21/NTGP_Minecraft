@@ -42,6 +42,12 @@ bool ProcessPackets(World* world);
 // 로딩 완료 판단에 사용할 초기 패킷 적용 수 반환
 uint32_t InitialPacketsApplied();
 
+// 네트워크 스레드에 연결 종료 요청
+void RequestDisconnect();
+
+// 네트워크 스레드 종료 확인 후 연결 자원 정리 및 완료 여부 반환
+bool FinishDisconnect();
+
 DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
 DWORD WINAPI SendThread(LPVOID arg);
