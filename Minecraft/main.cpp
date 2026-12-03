@@ -29,6 +29,9 @@ static bool multiTimerActive = false;
 static bool multiplayerPlaying = false;
 static bool wasPlaying = false;
 
+// 마지막 이동 상태 확인 이후 실행한 고정 갱신 횟수
+static int moveSendStep = 0;
+
 
 int screenWidth = 1280;
 int screenHeight = 720;
@@ -113,6 +116,7 @@ void UpdateMenu()
 			SetEvent(serverJoinCancelEvent);
 
 		RequestDisconnect();
+
 
 		title.go_to_multi = false;
 		title.game_start = false;
@@ -337,6 +341,9 @@ void StartMultiplayer()
 		if (!ProcessPackets(nullptr))
 		{
 			state = StartState::Idle;
+			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
+			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
+			RequestDisconnect();
 			multi.Open("Disconnected");
 			glutPostRedisplay();
 			return;
@@ -354,6 +361,9 @@ void StartMultiplayer()
 		if (!ProcessPackets(world))
 		{
 			state = StartState::Idle;
+			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
+			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
+			RequestDisconnect();
 			multi.Open("Disconnected");
 			glutPostRedisplay();
 			return;
@@ -391,6 +401,21 @@ void MultiplayerTimer(int)
 {
 	static int lastFrame = -1;
 
+	// 타이틀이나 일시정지 화면에서도 실행되는 타이머에서 종료 정리를 진행한다.
+	if (!FinishDisconnect()) {
+		// 이전 연결의 스레드가 아직 살아 있다. 정리 중 들어온 재접속 요청은 지운다.
+		multi.request_connect = false;
+
+		// 이번 호출은 바로 끝내고 50ms 뒤에 다시 확인한다.
+		// 화면을 이미 닫았더라도 이 예약 덕분에 정리가 끝날 때까지 타이머가 이어진다.
+		glutTimerFunc(multiTimerInterval, MultiplayerTimer, 0);
+
+		// 함수 끝의 일반 타이머 예약까지 실행해 중복 예약하지 않도록 한다.
+		return;
+	}
+
+	// 여기부터는 기존 멀티 화면·게임 처리와 타이머 재예약 코드를 수행한다.
+
 	if (multi.is_open)
 	{
 		StartMultiplayer();
@@ -417,6 +442,7 @@ void MultiplayerTimer(int)
 			glDisable(GL_DEPTH_TEST);
 			glDisable(GL_CULL_FACE);
 			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
+			RequestDisconnect();
 			multi.Open("Disconnected");
 			glutPostRedisplay();
 		}
@@ -594,8 +620,19 @@ void IdleFunction()
                 player->Update();
                 world->SetPlayerPos(player->camera.Position);
                 world->Update();
-				// 12/01 추가
-				UpdateRemotes();
+
+				// 12/03 추가
+				if (multiplayerPlaying) {
+					// 게임은 초당 60스텝이므로 3스텝마다 확인하면 초당 20회다.
+					// QueueMove()가 상태를 비교하므로 실제 패킷은 변화가 있을 때만 등록된다.
+					if (++moveSendStep >= 3) {
+						moveSendStep = 0;
+						QueueMove(player);
+					}
+
+					// 원격 캐릭터는 매 고정 스텝마다 보간된 위치와 시선을 적용한다.
+					UpdateRemotes();
+				}
 
                 // [미구현] 네트워크 갱신과 게임 중 연결 끊김 처리 (설계: IdleFunction 수정)
                 // net.Update()와 net.Disconnect()가 아직 없어서 주석으로 둔다.

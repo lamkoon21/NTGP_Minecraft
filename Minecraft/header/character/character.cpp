@@ -1,4 +1,5 @@
-﻿#include "character.h"
+﻿#include "../network/net_client.h"
+#include "character.h"
 #include "../transform/tranform.h"
 #include "../world/world.h"
 #include "../chunk/chunk.h"
@@ -557,6 +558,9 @@ void Character::BlockUpdate()
             std::pair<int, int> blockPos = world->GetBlockPosFromWorldPos(selectBlockPos);
             int by = static_cast<int>(selectBlockPos.y);
             chunk->blocks[blockPos.first][by][blockPos.second] = BlockType::AIR;
+            // 추가: 파괴한 칸의 월드 좌표와 AIR를 송신 큐에 등록한다.
+            QueueBlockChange(chunkPos.first * ChunkWidth + blockPos.first,
+                by, chunkPos.second * ChunkWidth + blockPos.second, BlockType::AIR);
             chunk->ChangeMeshData();
             del_block_time = 15.0f;
 
@@ -599,7 +603,15 @@ void Character::BlockUpdate()
                 const int by = static_cast<int>(blockMin.y);
                 if (chunk->blocks[blockPos.first][by][blockPos.second] != BlockType::AIR)
                     return;
-                chunk->blocks[blockPos.first][by][blockPos.second] = blocks[block_kind];
+                const int worldX = chunkPos.first * ChunkWidth + blockPos.first;
+                const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
+                const BlockType type = blocks[block_kind];
+
+                // 내 화면에 먼저 설치한다. 청크 경계라면 SetBlock이 이웃 메시도 갱신한다.
+                world->SetBlock(worldX, by, worldZ, type);
+
+                // 같은 월드 좌표와 실제 블록 종류를 서버에 보낼 수 있도록 등록한다.
+                QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type));
                 chunk->ChangeMeshData();
                 add_block_time = 15.0f;
                 if (hand_swing_ticks == 0)
