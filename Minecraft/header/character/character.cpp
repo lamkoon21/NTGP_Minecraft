@@ -39,6 +39,12 @@ Character::Character(World* world, glm::vec3 position)
     PosUpdate();
 }
 
+void Character::SetPosition(const glm::vec3& pos)
+{
+    Position = pos;
+    PosUpdate();
+}
+
 void Character::Init()
 {
     characterReader[0].initBuffer(VAO_head);
@@ -322,6 +328,14 @@ void Character::Input()
     if (GetAsyncKeyState(VK_CONTROL) & 0x8000) // space
         Position.y -= 0.1f;
     */
+}
+
+void Character::ClearInput()
+{
+    dir_front = 0;
+    dir_left = 0;
+    move_state = 0;
+    MouseInput(false, false);
 }
 
 void Character::KeyboardInput(unsigned char key)

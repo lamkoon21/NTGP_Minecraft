@@ -111,7 +111,9 @@ public:
     void RenderBlock(Shader* shader, bool firstPerson = false);
     void RenderFirstPersonArm(Shader* shader);
     bool IsFirstPerson() const { return camera_mode == 0; }
+    void SetPosition(const glm::vec3& pos);
     void Input();
+    void ClearInput();
     void Update();
     glm::mat4 GetViewMatrix();
 
