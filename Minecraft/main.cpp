@@ -161,6 +161,15 @@ void UpdateMenu()
 		}
 	}
 
+	// 접속 또는 로딩 중 취소 요청 시 연결 종료 요청 후 오류 화면 전환
+	else if (multi.request_cancel)
+	{
+		RequestDisconnect();
+
+		const bool duringLoading = multi.is_loading;
+		multi.OpenError("Canceled", duringLoading);
+	}
+
 	// 멀티 화면 또는 일시정지 -> 타이틀
 	else if (multi.go_to_title || pause.go_to_title)
 	{
@@ -170,7 +179,6 @@ void UpdateMenu()
 		RequestDisconnect();
 		DestroyMultiWorld();
 
-
 		title.go_to_multi = false;
 		title.game_start = false;
 		title.select_menu = 0;
@@ -178,8 +186,12 @@ void UpdateMenu()
 		wasPlaying = false;
 		multiplayerPlaying = false;
 		multi.is_open = false;
+		multi.is_loading = false;
+		multi.is_error = false;
+		multi.is_connection_lost = false;
 		multi.go_to_title = false;
 		multi.request_connect = false;
+		multi.request_cancel = false;
 		multi.select_menu = 0;
 
 		pause.go_to_title = false;
@@ -337,6 +349,24 @@ void CreateWorld(int seed, World*& targetWorld, Character*& targetPlayer, bool h
 	SetActiveWorld(targetWorld, targetPlayer);
 }
 
+// 접속 실패 결과를 오류 화면 표시 문구로 변환
+static const char* JoinErrorReason(const JoinResult& result)
+{
+	if (result.rejectReason == JOIN_REJECT_FULL)
+		return "Server is full";
+	if (result.rejectReason == JOIN_REJECT_VERSION)
+		return "Version mismatch";
+
+	const std::string error = result.errorMessage != nullptr ? result.errorMessage : "";
+	if (error == "Connection timed out" || error == "Join response timed out")
+		return "No response";
+	if (error == "Connection cancelled")
+		return "Canceled";
+	if (error == "Connection interrupted" || error == "Server connection closed during join")
+		return "Disconnected";
+	return "Connection failed";
+}
+
 void StartMultiplayer()
 {
 	enum class StartState
@@ -363,7 +393,7 @@ void StartMultiplayer()
 			multi.Open("Connecting...");
 		}
 		else
-			multi.Open("Connection Failed");
+			multi.OpenError("Connection failed", false);
 		glutPostRedisplay();
 		return;
 
@@ -381,7 +411,8 @@ void StartMultiplayer()
 		state = StartState::Idle;
 		if (!result.success)
 		{
-			multi.Open("Connection Failed");
+			const char* reason = JoinErrorReason(result);
+			multi.OpenError(reason, std::string(reason) == "Disconnected");
 			glutPostRedisplay();
 			return;
 		}
@@ -394,6 +425,7 @@ void StartMultiplayer()
 		multi.is_loading = true;
 		multi.initial_packet_count = result.initialPacketCount;
 		multi.applied_packet_count = 0;
+		multi.OpenLoading(result.initialPacketCount);
 		state = StartState::PreparingWorld;
 		glutPostRedisplay();
 		return;
@@ -411,7 +443,7 @@ void StartMultiplayer()
 			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
 			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
 			RequestDisconnect();
-			multi.Open("Disconnected");
+			multi.OpenError("Disconnected", true);
 			glutPostRedisplay();
 			return;
 		}
@@ -431,13 +463,15 @@ void StartMultiplayer()
 			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
 			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
 			RequestDisconnect();
+
 			DestroyMultiWorld();
-			multi.Open("Disconnected");
+			multi.OpenError("Disconnected", true);
+
 			glutPostRedisplay();
 			return;
 		}
 
-		// 초기 패킷 중 게임에 적용한 개수로 화면의 진행률 갱신
+		// 초기 패킷 중 게임에 적용한 개수로 진행 상태 갱신
 		if (multi.applied_packet_count != InitialPacketsApplied())
 		{
 			multi.applied_packet_count = InitialPacketsApplied();
@@ -513,13 +547,15 @@ void MultiplayerTimer(int)
 			pause.select_pause_menu = 0;
 			glutIdleFunc(NULL);
 
-			// 접속 화면에 맞게 3D 화면 설정 해제와 마우스 커서 복원
+			// 오류 화면에 맞게 3D 화면 설정 해제와 마우스 커서 복원
 			glDisable(GL_DEPTH_TEST);
 			glDisable(GL_CULL_FACE);
 			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
 			RequestDisconnect();
+
 			DestroyMultiWorld();
-			multi.Open("Disconnected");
+			multi.OpenError("Disconnected", true);
+
 			glutPostRedisplay();
 		}
 	}

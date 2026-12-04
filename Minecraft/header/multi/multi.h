@@ -34,11 +34,11 @@ float MUI_IP_input_window[] = {
 };
 
 float MUI_enter_ip_words[] = {
-	// 위치                    // 컬러             // 텍스처 좌표
-	0.0945f, 0.234f, 0.0f,   1.0f, 0.0f, 0.0f,   0.605f, 0.07f,   // 우측 상단
-	0.0945f, 0.170f, 0.0f,   0.0f, 1.0f, 0.0f,   0.605f, 0.03f,   // 우측 하단
-   -0.0945f, 0.170f, 0.0f,   0.0f, 0.0f, 1.0f,   0.395f, 0.03f,   // 좌측 하단
-   -0.0945f, 0.234f, 0.0f,   1.0f, 1.0f, 0.0f,   0.395f, 0.07f    // 좌측 상단
+	// 위치                            // 컬러             // 텍스처 좌표
+	 63.0f / 640.0f, 85.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.605f, 0.07f,   // 우측 상단
+	 63.0f / 640.0f, 61.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.605f, 0.03f,   // 우측 하단
+	-63.0f / 640.0f, 61.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.395f, 0.03f,   // 좌측 하단
+	-63.0f / 640.0f, 85.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.395f, 0.07f    // 좌측 상단
 };
 
 float MUI_enter_button[] = {
@@ -82,39 +82,119 @@ float MUI_enter_arrow[] = {
 };
 
 float MUI_quit_words[] = {
-	// 위치                    // 컬러             // 텍스처 좌표
-	0.1305f, -0.368f, 0.0f,  1.0f, 0.0f, 0.0f,   0.645f, 0.17f,   // 우측 상단
-	0.1305f, -0.432f, 0.0f,  0.0f, 1.0f, 0.0f,   0.645f, 0.13f,   // 우측 하단
-   -0.1305f, -0.432f, 0.0f,  0.0f, 0.0f, 1.0f,   0.355f, 0.13f,   // 좌측 하단
-   -0.1305f, -0.368f, 0.0f,  1.0f, 1.0f, 0.0f,   0.355f, 0.17f    // 좌측 상단
+	// 위치                             // 컬러             // 텍스처 좌표
+	 87.0f / 640.0f, -132.0f / 360.0f, 0.0f,  1.0f, 0.0f, 0.0f,   0.645f, 0.17f,   // 우측 상단
+	 87.0f / 640.0f, -156.0f / 360.0f, 0.0f,  0.0f, 1.0f, 0.0f,   0.645f, 0.13f,   // 우측 하단
+	-87.0f / 640.0f, -156.0f / 360.0f, 0.0f,  0.0f, 0.0f, 1.0f,   0.355f, 0.13f,   // 좌측 하단
+	-87.0f / 640.0f, -132.0f / 360.0f, 0.0f,  1.0f, 1.0f, 0.0f,   0.355f, 0.17f    // 좌측 상단
 };
 
+// 접속 중, 로딩(0~5), 오류 사유(6~11), 오류 제목(12~13), 취소 버튼(14) 텍스처 사각형
 const float MUI_status_words[][4 * 8] = {
+	// 0: Connecting.
 	{
-		// 위치                            // 컬러             // 텍스처 좌표
-		-0.011f,  -0.04f,   0.0f,    1.0f, 0.0f, 0.0f,   0.5f, 1.0f,   // 오른 위
-		-0.011f,  -0.206f,  0.0f,    0.0f, 1.0f, 0.0f,   0.5f, 0.9f,   // 오른 아래
-		-0.48f,   -0.206f,  0.0f,    0.0f, 0.0f, 1.0f,   0.0f, 0.9f,   // 왼쪽 아래
-		-0.48f,   -0.04f,   0.0f,    1.0f, 1.0f, 0.0f,   0.0f, 1.0f    // 왼쪽 위
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 1.0f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.9f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.9f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 1.0f
 	},
+	// 1: Connecting..
 	{
-		-0.011f,  -0.04f,   0.0f,    1.0f, 0.0f, 0.0f,   0.5f, 0.9f,
-		-0.011f,  -0.206f,  0.0f,    0.0f, 1.0f, 0.0f,   0.5f, 0.8f,
-		-0.48f,   -0.206f,  0.0f,    0.0f, 0.0f, 1.0f,   0.0f, 0.8f,
-		-0.48f,   -0.04f,   0.0f,    1.0f, 1.0f, 0.0f,   0.0f, 0.9f
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.9f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.8f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.8f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.9f
 	},
+	// 2: Connecting...
 	{
-		-0.011f,  -0.04f,   0.0f,    1.0f, 0.0f, 0.0f,   0.5f, 0.8f,
-		-0.011f,  -0.206f,  0.0f,    0.0f, 1.0f, 0.0f,   0.5f, 0.7f,
-		-0.48f,   -0.206f,  0.0f,    0.0f, 0.0f, 1.0f,   0.0f, 0.7f,
-		-0.48f,   -0.04f,   0.0f,    1.0f, 1.0f, 0.0f,   0.0f, 0.8f
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.8f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.7f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.7f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.8f
 	},
+	// 3: Loading.
 	{
-		// 위치                            // 컬러             // 텍스처 좌표
-		-0.011f,  -0.04f,   0.0f,    1.0f, 0.0f, 0.0f,   0.5f, 0.7f,   // 오른 위
-		-0.011f,  -0.206f,  0.0f,    0.0f, 1.0f, 0.0f,   0.5f, 0.6f,   // 오른 아래
-		-0.48f,   -0.206f,  0.0f,    0.0f, 0.0f, 1.0f,   0.0f, 0.6f,   // 왼쪽 아래
-		-0.48f,   -0.04f,   0.0f,    1.0f, 1.0f, 0.0f,   0.0f, 0.7f    // 왼쪽 위
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.7f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.6f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.6f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.7f
+	},
+	// 4: Loading..
+	{
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.6f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.5f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.5f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.6f
+	},
+	// 5: Loading...
+	{
+		 150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.5f,
+		 150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.4f,
+		-150.0f / 640.0f, 14.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.4f,
+		-150.0f / 640.0f, 74.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.5f
+	},
+	// 6: Server is full
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 1.0f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.9f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.9f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 1.0f
+	},
+	// 7: Version mismatch
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.9f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.8f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.8f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 0.9f
+	},
+	// 8: No response
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.8f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.7f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.7f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 0.8f
+	},
+	// 9: Connection failed
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.7f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.6f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.6f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 0.7f
+	},
+	// 10: Canceled
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.6f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.5f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.5f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 0.6f
+	},
+	// 11: Disconnected
+	{
+		 150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.5f,
+		 150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.4f,
+		-150.0f / 640.0f, -43.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.5f, 0.4f,
+		-150.0f / 640.0f,  17.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.5f, 0.5f
+	},
+	// 12: Failed to connect to the server
+	{
+		 300.0f / 640.0f, 81.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.4f,
+		 300.0f / 640.0f, 21.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.3f,
+		-300.0f / 640.0f, 21.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.3f,
+		-300.0f / 640.0f, 81.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.4f
+	},
+	// 13: Connection Lost
+	{
+		 300.0f / 640.0f, 81.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   1.0f, 0.3f,
+		 300.0f / 640.0f, 21.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   1.0f, 0.2f,
+		-300.0f / 640.0f, 21.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.2f,
+		-300.0f / 640.0f, 81.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.3f
+	},
+	// 14: Cancel
+	{
+		 150.0f / 640.0f, -114.0f / 360.0f, 0.0f,   1.0f, 0.0f, 0.0f,   0.5f, 0.2f,
+		 150.0f / 640.0f, -174.0f / 360.0f, 0.0f,   0.0f, 1.0f, 0.0f,   0.5f, 0.1f,
+		-150.0f / 640.0f, -174.0f / 360.0f, 0.0f,   0.0f, 0.0f, 1.0f,   0.0f, 0.1f,
+		-150.0f / 640.0f, -114.0f / 360.0f, 0.0f,   1.0f, 1.0f, 0.0f,   0.0f, 0.2f
 	}
 };
 
@@ -143,6 +223,8 @@ public:
 	Shader multiShader;
 
 	bool is_loading = false;
+	bool is_error = false;
+	bool is_connection_lost = false;
 
 	// 초기 패킷 전체 개수와 실제 게임에 적용한 개수
 	uint32_t initial_packet_count = 0;
@@ -286,6 +368,35 @@ public:
 		glBindVertexArray(VAO_MUI_background);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
+		// 오류 화면: 제목, 사유, Quit to Title 버튼만 표시
+		if (is_error)
+		{
+			RenderQuitButton();
+			RenderStatusQuad(is_connection_lost ? 13 : 12);
+
+			const int reasonSlot = ErrorReasonSlot(message);
+			if (reasonSlot >= 0)
+				RenderStatusQuad(reasonSlot);
+			else
+				RenderStatusText(width, height, message);
+			return;
+		}
+
+		// 로딩 화면: 중앙 Loading... 애니메이션 표시
+		if (is_loading)
+		{
+			RenderStatusQuad(3 + AnimationFrame());
+			return;
+		}
+
+		// 접속 중 화면: 중앙 Connecting... 애니메이션과 Cancel 버튼 표시
+		if (message == "Connecting...")
+		{
+			RenderCancelButton();
+			RenderStatusQuad(AnimationFrame());
+			return;
+		}
+
 		// 버튼·입력창·안내 문구: 기존 텍스처 유지
 		UseTexture_multi("button");
 
@@ -307,64 +418,8 @@ public:
 		// 입력한 IP: 기존 글자 텍스처 유지
 		RenderIpText(width, height);
 
-		// 로딩 중이 아닐 때 접속 상태 텍스처를 표시한다.
-		if (!is_loading &&
-			(message == "Connecting..." ||
-				message == "Connection Failed"))
-		{
-			const int frame =
-				message == "Connecting..." ? AnimationFrame() : 3;
-
-			UseTexture_multi("status");
-			glBindVertexArray(VAO_MUI_words[3]);
-			glDrawElementsBaseVertex(
-				GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0, frame * 4
-			);
-
-			return;
-		}
-
-		// 텍스처로 처리하지 않는 안내 문구
-		std::string statusText;
-
-		if (is_loading)
-		{
-			statusText = "Loading...";
-
-			if (initial_packet_count > 0)
-			{
-				const uint32_t applied =
-					(applied_packet_count > initial_packet_count)
-					? initial_packet_count
-					: applied_packet_count;
-
-				const int percent = static_cast<int>(
-					static_cast<uint64_t>(applied) * 100
-					/ initial_packet_count
-					);
-
-				//statusText += " " + std::to_string(percent) + "%";
-				// 기존 진행률 비활성화
-			}
-		}
-		else
-		{
-			statusText = message;
-		}
-
-		if (!statusText.empty())
-		{
-			if (is_loading)
-			{
-				// 기존에 만든 진행률 문자열을 콘솔의 같은 줄에 출력
-				std::cout << '\r' << statusText << "   " << std::flush;
-			}
-			else
-			{
-				// 로딩 외의 안내 메시지는 기존처럼 게임 창에 표시
-				RenderStatusText(width, height, statusText);
-			}
-		}
+		if (!message.empty())
+			RenderStatusText(width, height, message);
 	}
 
 	void UseTexture_multi(const char* key)
@@ -428,6 +483,7 @@ public:
 
 	// main에서 요청을 처리한 뒤 false로 되돌림
 	bool request_connect = false;
+	bool request_cancel = false;
 	bool go_to_title = false;
 
 	// 화면을 연다. 처음 들어올 때와 접속 실패 · 끊김으로 돌아올 때 모두 사용
@@ -437,10 +493,13 @@ public:
 	void Open(const std::string& msg)
 	{
 		is_open = true;
+		is_error = false;
+		is_connection_lost = false;
 		message = msg;
 
 		// 남아 있던 요청을 지워 같은 요청으로 다시 접속하거나 타이틀로 가지 않게 한다.
 		request_connect = false;
+		request_cancel = false;
 		go_to_title = false;
 		select_menu = 0;
 
@@ -453,21 +512,76 @@ public:
 		applied_packet_count = 0;
 	}
 
+	// 입장 성공 후 로딩 화면으로 전환
+	void OpenLoading(uint32_t initialPacketCount)
+	{
+		is_open = true;
+		is_error = false;
+		is_connection_lost = false;
+		is_loading = true;
+		message.clear();
+		request_connect = false;
+		request_cancel = false;
+		go_to_title = false;
+		select_menu = 0;
+		initial_packet_count = initialPacketCount;
+		applied_packet_count = 0;
+		cursorBlinkStart = std::chrono::steady_clock::now();
+	}
+
+	// 접속 실패나 연결 끊김 시 사유와 Quit to Title 버튼만 있는 오류 화면 열기
+	void OpenError(const std::string& reason, bool connectionLost = false)
+	{
+		is_open = true;
+		is_error = true;
+		is_connection_lost = connectionLost;
+		is_loading = false;
+		message = reason;
+		request_connect = false;
+		request_cancel = false;
+		go_to_title = false;
+		select_menu = 0;
+		initial_packet_count = 0;
+		applied_packet_count = 0;
+	}
+
 	int AnimationFrame() const
 	{
+		if (is_error)
+			return 0;
+
 		const auto elapsed = std::chrono::steady_clock::now() - cursorBlinkStart;
-		if (message == "Connecting...")
+		if (message == "Connecting..." || is_loading)
 			return static_cast<int>((elapsed / std::chrono::milliseconds(400)) % 3);
 		return static_cast<int>((elapsed / std::chrono::milliseconds(500)) % 2);
 	}
 
 	void Input_keyboard(unsigned char key)
 	{
-		// ESC는 접속·로딩 중에도 취소 요청을 허용한다.
+		// 오류 화면에서는 ESC와 Enter로 타이틀 복귀
+		if (is_error)
+		{
+			if (key == 27 || key == 13)
+				go_to_title = true;
+			return;
+		}
+
+		// 접속 또는 로딩 중 ESC 입력 시 취소 요청 전달
 		if (key == 27)
 		{
 			request_connect = false;
-			go_to_title = true;
+			if (message == "Connecting..." || is_loading)
+				request_cancel = true;
+			else
+				go_to_title = true;
+			return;
+		}
+
+		// 접속 중 화면에서 Enter로 선택된 Cancel 실행
+		if (message == "Connecting...")
+		{
+			if (key == 13 && select_menu == -1)
+				request_cancel = true;
 			return;
 		}
 
@@ -475,7 +589,6 @@ public:
 	// Enter와 IP 편집을 막는다.
 		const bool busy =
 			request_connect ||
-			message == "Connecting..." ||
 			is_loading;
 
 		if (busy || go_to_title)
@@ -495,10 +608,6 @@ public:
 				request_connect = true;
 			break;
 
-		case 27: // ESCAPE
-			go_to_title = true;
-			break;
-
 		default:
 			// IPv4 주소: 숫자와 점만 입력, 최대 15글자
 			if (ip.size() < maxIpLength && ((key >= '0' && key <= '9') || key == '.'))
@@ -510,6 +619,16 @@ public:
 	// 방향키 입력: SpecialKeyboard()에서 호출
 	void Input_specialkeyboard(int key)
 	{
+		if (is_loading)
+			return;
+
+		if (is_error || message == "Connecting...")
+		{
+			if (key == GLUT_KEY_UP || key == GLUT_KEY_DOWN)
+				select_menu = -1;
+			return;
+		}
+
 		switch (key)
 		{
 		case GLUT_KEY_UP:
@@ -530,6 +649,9 @@ public:
 
 	void Input_mouse(int button, int state, float x, float y)
 	{
+		if (is_loading)
+			return;
+
 		if (button == GLUT_LEFT_BUTTON && state == GLUT_DOWN)
 		{
 			// 클릭한 위치에 맞춰 메뉴 선택 갱신
@@ -537,17 +659,38 @@ public:
 
 			// enter button
 			if (select_menu == 1 && !ip.empty() && !request_connect &&
-				!go_to_title && message != "Connecting..." && !is_loading)
+				!go_to_title && !is_error && message != "Connecting...")
 				request_connect = true;
-			
 
-			// quit button
-			else if (select_menu == -1) go_to_title = true;
+			// cancel or quit button
+			else if (select_menu == -1)
+			{
+				if (message == "Connecting...")
+					request_cancel = true;
+				else
+					go_to_title = true;
+			}
 		}
 	}
 
 	void Input_motion(float x, float y)
 	{
+		if (is_loading)
+		{
+			select_menu = 0;
+			return;
+		}
+
+		// 오류 및 접속 중 화면에서는 하단 버튼만 판정
+		if (is_error || message == "Connecting...")
+		{
+			if (-0.21375f < x && x < 0.21375f && -0.48f < y && y < -0.32f)
+				select_menu = -1;
+			else
+				select_menu = 0;
+			return;
+		}
+
 		// enter button
 		if (0.4095f < x && x < 0.4995f && -0.06f < y && y < 0.10f) select_menu = 1;
 
@@ -558,6 +701,44 @@ public:
 	}
 
 private:
+	// Quit to Title 버튼과 글자 렌더링
+	void RenderQuitButton()
+	{
+		UseTexture_multi("button");
+		glBindVertexArray(select_menu == -1 ? VAO_MUI_ui[4] : VAO_MUI_ui[1]);
+		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+		glBindVertexArray(VAO_MUI_words[1]);
+		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+	}
+
+	// Connecting 화면 하단 Cancel 버튼과 글자 렌더링
+	void RenderCancelButton()
+	{
+		UseTexture_multi("button");
+		glBindVertexArray(select_menu == -1 ? VAO_MUI_ui[4] : VAO_MUI_ui[1]);
+		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+		RenderStatusQuad(14);
+	}
+
+	// 상태 및 오류 텍스처 슬롯 하나를 화면에 렌더링
+	void RenderStatusQuad(int slot)
+	{
+		UseTexture_multi("status");
+		glBindVertexArray(VAO_MUI_words[3]);
+		glDrawElementsBaseVertex(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0, slot * 4);
+	}
+
+	// 오류 사유 문자열에 대응하는 텍스처 슬롯 번호 반환
+	static int ErrorReasonSlot(const std::string& reason)
+	{
+		if (reason == "Server is full") return 6;
+		if (reason == "Version mismatch") return 7;
+		if (reason == "No response") return 8;
+		if (reason == "Connection failed") return 9;
+		if (reason == "Canceled") return 10;
+		if (reason == "Disconnected") return 11;
+		return -1;
+	}
 	struct IpTextVertex
 	{
 		float x, y;
