@@ -1,9 +1,13 @@
 ﻿#include "net_client.h"
 #include "../protocol/protocol.h"
 #include <atomic>
+#include <deque>
+#include <map>
 #include <queue>
+#include <tuple>
 #include <cmath>
 #include "../character/character.h"
+#include "../chunk/chunk.h"
 #include "../world/world.h"
 #include "../block/voxel_data.h"
 #include "remote_player.h"
@@ -19,6 +23,22 @@ typedef struct ReceivedPacket
 {
 	char data[MAX_PACKET_SIZE];
 } ReceivedPacket;
+
+// 서버 처리 완료 응답을 기다리는 블록 변경 요청 정보
+struct PendingBlockRequest
+{
+	uint32_t seq = 0;
+	int x = 0;
+	int y = 0;
+	int z = 0;
+};
+
+// 예측 반영된 좌표의 서버 확정 블록과 남은 대기 요청 수
+struct BlockSyncState
+{
+	BlockType confirmed = BlockType::AIR;
+	uint32_t pendingCount = 0;
+};
 
 typedef struct NetClient
 {
@@ -50,6 +70,9 @@ typedef struct NetClient
 
 	// 첫 등록 전에는 비교 대상이 없으므로 무조건 첫 상태를 등록한다.
 	bool hasQueuedMove = false;
+	std::deque<PendingBlockRequest> pendingBlockRequests;	// 전송 순서대로 보관하는 블록 변경 대기 큐
+	std::map<std::tuple<int, int, int>, BlockSyncState> blockSyncStates;	// 예측 중인 좌표별 확정 블록과 대기 수
+	uint32_t nextBlockSeq = 1;								// 다음 블록 변경 요청에 부여할 번호
 
 	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
@@ -118,6 +141,9 @@ bool TakeJoinResult(JoinResult& outResult)
 		//추가
 		// 새 접속의 첫 상태는 이전 접속의 마지막 상태와 같아도 서버에 알려야 한다.
 		net.hasQueuedMove = false;
+		net.pendingBlockRequests.clear();
+		net.blockSyncStates.clear();
+		net.nextBlockSeq = 1;
 	}
 	CloseHandle(net.connectThread);
 	net.connectThread = NULL;
@@ -711,8 +737,40 @@ bool ProcessPackets(World* world)
 				packetError = true;
 				break;
 			}
-			// 블록 변경은 순서대로 적용하고 메시 갱신은 수신 묶음 처리 후 진행
-			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type), false);
+			const BlockType serverType = static_cast<BlockType>(packet.block_type);
+			const auto stateIt = net.blockSyncStates.find(std::make_tuple(packet.x, packet.y, packet.z));
+			// 대기 요청이 남아 있는 좌표는 확정 값만 갱신하고 없는 좌표는 월드에 반영
+			if (stateIt != net.blockSyncStates.end())
+				stateIt->second.confirmed = serverType;
+			else
+				world->SetBlock(packet.x, packet.y, packet.z, serverType, false);
+			break;
+		}
+		case SC_BLOCK_ACK: {
+			if (header.size != sizeof(SC_BLOCK_ACK_PACKET)) {
+				packetError = true;
+				break;
+			}
+			SC_BLOCK_ACK_PACKET packet{};
+			memcpy(&packet, received.data, sizeof(packet));
+			if (net.pendingBlockRequests.empty() || net.pendingBlockRequests.front().seq != packet.seq) {
+				packetError = true;
+				break;
+			}
+			const PendingBlockRequest completed = net.pendingBlockRequests.front();
+			net.pendingBlockRequests.pop_front();
+
+			const auto stateIt = net.blockSyncStates.find(
+				std::make_tuple(completed.x, completed.y, completed.z));
+			if (stateIt == net.blockSyncStates.end() || stateIt->second.pendingCount == 0) {
+				packetError = true;
+				break;
+			}
+			// 해당 좌표의 대기 요청이 모두 끝나면 서버 확정 블록으로 보정
+			if (--stateIt->second.pendingCount == 0) {
+				world->SetBlock(completed.x, completed.y, completed.z, stateIt->second.confirmed, false);
+				net.blockSyncStates.erase(stateIt);
+			}
 			break;
 		}
 		default:
@@ -799,6 +857,9 @@ bool FinishDisconnect()
 	// 수신 큐, 송신 버퍼, 원격 플레이어와 연결 상태 초기화
 	std::queue<ReceivedPacket>().swap(net.packets);
 	net.sendBuf.clear();
+	net.pendingBlockRequests.clear();
+	net.blockSyncStates.clear();
+	net.nextBlockSeq = 1;
 	for (int i = 0; i < MAX_PLAYERS; ++i) {
 		delete net.remotes[i];
 		net.remotes[i] = nullptr;
@@ -977,8 +1038,8 @@ void QueueMove(const Character* player)
 	}
 }
 
-// 멀티플레이에서 한 칸의 블록 변경 요청을 송신 버퍼에 등록하고 처리 여부 반환
-bool QueueBlockChange(int x, int y, int z, uint8_t blockType)
+// 멀티플레이에서 블록 변경을 로컬 월드에 선반영하고 송신 버퍼에 등록 후 처리 여부 반환
+bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType)
 {
 	// 멀티플레이 연결 상태가 아니면 로컬 월드에서 바로 변경하도록 false 반환
 	if (net.sock == INVALID_SOCKET || net.closing)
@@ -988,7 +1049,8 @@ bool QueueBlockChange(int x, int y, int z, uint8_t blockType)
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
 	const int maxCoord = WORLD_MAX * ChunkWidth;
 
-	if (x < minCoord || x >= maxCoord ||
+	if (world == nullptr ||
+		x < minCoord || x >= maxCoord ||
 		z < minCoord || z >= maxCoord ||
 		y < 0 || y >= ChunkHeight ||
 		blockType > BlockType::BRICK)
@@ -996,14 +1058,41 @@ bool QueueBlockChange(int x, int y, int z, uint8_t blockType)
 		return true;
 	}
 
+	// 예측 전 청크에 저장된 현재 블록 조회
+	const int localX = (x % ChunkWidth + ChunkWidth) % ChunkWidth;
+	const int localZ = (z % ChunkWidth + ChunkWidth) % ChunkWidth;
+	const auto chunkIt = world->chunks.find({ (x - localX) / ChunkWidth, (z - localZ) / ChunkWidth });
+	if (chunkIt == world->chunks.end())
+		return true;
+
+	const BlockType currentType = chunkIt->second->blocks[localX][y][localZ];
+
 	CS_BLOCK_CHANGE_PACKET packet{};
 	packet.x = x;
 	packet.y = y;
 	packet.z = z;
 	packet.block_type = blockType;
+	packet.seq = net.nextBlockSeq;
 
-	// 같은 칸도 '파괴 → 다시 설치'할 수 있으므로 변경이 일어난 순서대로 등록한다.
-	QueuePacketBytes(&packet, sizeof(packet));
+	// 송신 버퍼 등록에 성공한 요청만 대기 상태 기록 및 로컬 월드 선반영
+	if (!QueuePacketBytes(&packet, sizeof(packet)))
+		return true;
+
+	++net.nextBlockSeq;
+	const auto pos = std::make_tuple(x, y, z);
+	auto stateIt = net.blockSyncStates.find(pos);
+	if (stateIt == net.blockSyncStates.end()) {
+		BlockSyncState syncState{};
+		syncState.confirmed = currentType;
+		syncState.pendingCount = 1;
+		net.blockSyncStates.emplace(pos, syncState);
+	}
+	else {
+		++stateIt->second.pendingCount;
+	}
+	net.pendingBlockRequests.push_back({ packet.seq, x, y, z });
+
+	world->SetBlock(x, y, z, static_cast<BlockType>(blockType), true);
 	return true;
 }
 

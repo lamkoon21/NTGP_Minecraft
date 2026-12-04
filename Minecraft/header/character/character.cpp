@@ -418,17 +418,19 @@ void Character::SpecialKeyboardInput(unsigned char key)
 
 void Character::MouseInput(bool left_state, bool right_state)
 {
-    // Every fresh left click swings, even in mid-swing or when aiming at air.
-    if (left_state && !mouse_left_state)
+    // 좌클릭 쿨다운이 끝난 상태에서만 클릭 즉시 스윙 시작
+    if (left_state && !mouse_left_state && del_block_time <= 0.0f)
         hand_swing_ticks = HAND_SWING_TICKS;
 
     mouse_left_state = left_state;
     mouse_right_state = right_state;
 
+    // 연타 시 서버 초당 제한에 걸리지 않도록 최소 대기 시간 유지
+    constexpr float minClickDelay = 7.0f;
     if (!mouse_right_state)
-        add_block_time = 0.0f;
+        add_block_time = glm::min(add_block_time, minClickDelay);
     if (!mouse_left_state)
-        del_block_time = 0.0f;
+        del_block_time = glm::min(del_block_time, minClickDelay);
 }
 
 void Character::MouseWheelInput(int dir)
@@ -570,8 +572,8 @@ void Character::Update()
     else if (sprint_fov > 0.999f)
         sprint_fov = 1.0f;
 
-    BlockUpdate();
     PosUpdate();
+    BlockUpdate();
 }
 
 void Character::PhysicsUpdate()
@@ -584,6 +586,91 @@ void Character::PhysicsUpdate()
     jump = false;
     const float height = GetCurrentHeight();
     const float itv = 0.001f;
+
+    auto overlapsSolid = [&](const glm::vec3& pos) {
+        const glm::vec3 lower = pos - glm::vec3(box_interval, 0.0f, box_interval);
+        const glm::vec3 upper = pos + glm::vec3(box_interval, height, box_interval);
+        const glm::ivec3 first(glm::floor(lower + glm::vec3(itv)));
+        const glm::ivec3 last(glm::floor(upper - glm::vec3(itv)));
+        for (int x = first.x; x <= last.x; ++x)
+            for (int y = first.y; y <= last.y; ++y)
+                for (int z = first.z; z <= last.z; ++z)
+                    if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) == 2)
+                        return true;
+        return false;
+    };
+
+    // 블록과 겹친 경우 가까운 빈 경계로 보정하고 막혀 있으면 1칸 위 수평 공간 확인
+    {
+        const glm::vec3 lower = Position - glm::vec3(box_interval, 0.0f, box_interval);
+        const glm::vec3 upper = Position + glm::vec3(box_interval, height, box_interval);
+        const glm::ivec3 first(glm::floor(lower + glm::vec3(itv)));
+        const glm::ivec3 last(glm::floor(upper - glm::vec3(itv)));
+        bool overlapping = false;
+        int minX = last.x, maxX = first.x;
+        int minY = last.y, maxY = first.y;
+        int minZ = last.z, maxZ = first.z;
+        for (int x = first.x; x <= last.x; ++x)
+            for (int y = first.y; y <= last.y; ++y)
+                for (int z = first.z; z <= last.z; ++z) {
+                    if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) != 2)
+                        continue;
+                    overlapping = true;
+                    minX = glm::min(minX, x);
+                    maxX = glm::max(maxX, x);
+                    minY = glm::min(minY, y);
+                    maxY = glm::max(maxY, y);
+                    minZ = glm::min(minZ, z);
+                    maxZ = glm::max(maxZ, z);
+                }
+
+        if (overlapping) {
+            bool escaped = false;
+            float bestDistSq = 1e30f;
+            glm::vec3 bestPos = Position;
+            auto tryCandidate = [&](const glm::vec3& candidate) {
+                if (candidate.y < 0.0f || overlapsSolid(candidate))
+                    return;
+                const glm::vec3 delta = candidate - Position;
+                const float distSq = glm::dot(delta, delta);
+                if (distSq < bestDistSq) {
+                    bestDistSq = distSq;
+                    bestPos = candidate;
+                    escaped = true;
+                }
+            };
+
+            const glm::vec3 candidates[6] = {
+                { minX - box_interval, Position.y, Position.z },
+                { maxX + 1.0f + box_interval, Position.y, Position.z },
+                { Position.x, Position.y, minZ - box_interval },
+                { Position.x, Position.y, maxZ + 1.0f + box_interval },
+                { Position.x, maxY + 1.0f, Position.z },
+                { Position.x, minY - height, Position.z }
+            };
+            for (const glm::vec3& candidate : candidates)
+                tryCandidate(candidate);
+
+            if (!escaped) {
+                const float stepY = glm::floor(Position.y) + 1.0f;
+                const glm::vec3 stepCandidates[4] = {
+                    { minX - box_interval, stepY, Position.z },
+                    { maxX + 1.0f + box_interval, stepY, Position.z },
+                    { Position.x, stepY, minZ - box_interval },
+                    { Position.x, stepY, maxZ + 1.0f + box_interval }
+                };
+                for (const glm::vec3& candidate : stepCandidates)
+                    tryCandidate(candidate);
+            }
+
+            if (escaped) {
+                Position = bestPos;
+                speedX = 0.0f;
+                speedY = 0.0f;
+                speedZ = 0.0f;
+            }
+        }
+    }
 
     constexpr float sneakSupportRadius = 0.18f;
     auto hasFloorSupport = [&](const glm::vec3& pos) {
@@ -623,11 +710,18 @@ void Character::PhysicsUpdate()
                         if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) != 2)
                             continue;
                         const int cell = (axis == 0) ? x : ((axis == 1) ? y : z);
-                        const float extent = (axis == 1) ? height : box_interval;
-                        if (step > 0.0f)
-                            corrected = glm::min(corrected, cell - extent);
-                        else
-                            corrected = glm::max(corrected, cell + 1.0f + ((axis == 1) ? 0.0f : box_interval));
+                        const float minExtent = (axis == 1) ? 0.0f : box_interval;
+                        const float maxExtent = (axis == 1) ? height : box_interval;
+                        if (step > 0.0f) {
+                            if (prevAxisPos + maxExtent > cell + itv)
+                                continue;
+                            corrected = glm::min(corrected, cell - maxExtent);
+                        }
+                        else {
+                            if (prevAxisPos - minExtent < cell + 1.0f - itv)
+                                continue;
+                            corrected = glm::max(corrected, cell + 1.0f + minExtent);
+                        }
                         collided = true;
                     }
             if (collided) {
@@ -725,13 +819,13 @@ void Character::BlockUpdate()
             const int worldX = chunkPos.first * ChunkWidth + blockPos.first;
             const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
 
-            // 12/04 수정
-            // 선택한 블록을 내 월드에서 먼저 파괴한다. 경계면의 이웃 메시도 함께 갱신된다.
-            world->SetBlock(worldX, by, worldZ, BlockType::AIR);
-
-            // 방금 변경한 월드 좌표와 AIR를 서버 송신 큐에 등록한다.
-            QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR));
+            // 서버 거리 검사에 사용할 최신 이동 정보 먼저 등록
+            QueueMove(this);
+            // 멀티는 선반영 및 요청 등록, 싱글은 즉시 파괴
+            if (!QueueBlockChange(world, worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR)))
+                world->SetBlock(worldX, by, worldZ, BlockType::AIR);
             del_block_time = 15.0f;
+            hand_swing_ticks = HAND_SWING_TICKS;
         }
     }
 
@@ -762,15 +856,14 @@ void Character::BlockUpdate()
                 const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
                 const BlockType type = blocks[block_kind];
 
-                // 빈칸과 플레이어 충돌 검사를 통과한 위치에 선택한 블록을 먼저 설치한다.
-                world->SetBlock(worldX, by, worldZ, type);
-
-                // 슬롯 번호가 아니라 실제 BlockType인 blocks[block_kind]의 값을 보낸다.
-                QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type));
+                // 서버 거리 검사에 사용할 최신 이동 정보 먼저 등록
+                QueueMove(this);
+                // 멀티는 선반영 및 요청 등록, 싱글은 즉시 설치
+                if (!QueueBlockChange(world, worldX, by, worldZ, static_cast<uint8_t>(type)))
+                    world->SetBlock(worldX, by, worldZ, type);
 
                 add_block_time = 15.0f;
-                if (hand_swing_ticks == 0)
-                    hand_swing_ticks = HAND_SWING_TICKS;
+                hand_swing_ticks = HAND_SWING_TICKS;
             }
         }
     }

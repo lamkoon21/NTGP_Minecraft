@@ -34,9 +34,8 @@ void SendMove(const Character* player);
 // 내 위치, 시선, 슬롯, 이동 모드가 바뀌었으면 이동 패킷을 송신 버퍼에 등록한다.
 void QueueMove(const Character* player);
 
-// 한 칸의 블록 변경 요청을 송신 버퍼에 등록하고 멀티플레이 처리 여부 반환
-// x, y, z는 월드 좌표이고, blockType은 변경 후의 실제 블록 종류다.
-bool QueueBlockChange(int x, int y, int z, uint8_t blockType);
+// 한 칸의 블록 변경을 로컬 월드에 선반영하고 송신 버퍼에 요청 등록, 멀티플레이 처리 여부 반환
+bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType);
 
 // 메인 스레드에서 접속 작업을 시작하고, 시작 성공 여부를 반환
 bool BeginConnect(const char* ipv4);
