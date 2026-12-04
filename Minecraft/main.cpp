@@ -22,12 +22,23 @@ std::uniform_int_distribution<int> dis(0, 1000);
 
 //서버로부터 받은 월드 시드
 int pendingServerSeed = 0;
+static bool pendingHasSavedPos = false;
+static glm::vec3 pendingSavedPos(0.0f);
 HANDLE serverJoinThread = NULL;
 HANDLE serverJoinCancelEvent = NULL;
 constexpr unsigned int multiTimerInterval = 50;
 static bool multiTimerActive = false;
 static bool multiplayerPlaying = false;
 static bool wasPlaying = false;
+static HWND gameWindow = NULL;
+
+// 게임 창이 현재 활성 상태이고 최소화되지 않았는지 확인
+static bool IsGameWindowFocused()
+{
+	return gameWindow != NULL &&
+		GetForegroundWindow() == gameWindow &&
+		!IsIconic(gameWindow);
+}
 
 // 마지막 이동 상태 확인 이후 실행한 고정 갱신 횟수
 static int moveSendStep = 0;
@@ -79,7 +90,8 @@ void MouseWheel(int button, int dir, int x, int y);
 
 //-----------------------------------
 //CreateWorld() 함수 선언
-void CreateWorld(int seed);
+void CreateWorld(int seed, World*& targetWorld, Character*& targetPlayer,
+	bool hasSavedPos = false, glm::vec3 savedPos = glm::vec3(0.0f));
 
 // 기존 월드와 플레이어가 존재하는 지 
 // 검사하기 위해 nullptr로 초기화
@@ -87,6 +99,46 @@ Character* player = nullptr;
 Renderer renderer;
 GLuint VBO;
 World* world = nullptr;
+static World* singleWorld = nullptr;
+static Character* singlePlayer = nullptr;
+static World* multiWorld = nullptr;
+static Character* multiPlayer = nullptr;
+
+// 활성 월드와 플레이어 및 렌더러 참조 갱신
+static void SetActiveWorld(World* targetWorld, Character* targetPlayer)
+{
+	world = targetWorld;
+	player = targetPlayer;
+	renderer.camera = (player != nullptr) ? &player->camera : nullptr;
+	renderer.player = player;
+}
+
+// 멀티플레이 전용 플레이어와 월드 해제
+static void DestroyMultiWorld()
+{
+	if (world == multiWorld || player == multiPlayer)
+		SetActiveWorld(nullptr, nullptr);
+
+	delete multiPlayer;
+	multiPlayer = nullptr;
+	delete multiWorld;
+	multiWorld = nullptr;
+}
+
+// 싱글플레이 월드 최초 생성 또는 기존 월드 복귀
+static void EnterSingleplayer()
+{
+	if (singleWorld == nullptr || singlePlayer == nullptr)
+		CreateWorld(dis(gen), singleWorld, singlePlayer);
+	else
+		SetActiveWorld(singleWorld, singlePlayer);
+
+	left_button = false;
+	right_button = false;
+	player->ClearInput();
+	renderer.SetupGL();
+	glutSetCursor(GLUT_CURSOR_NONE);
+}
 //------------------------------------
 Title title;
 Pause pause;
@@ -125,6 +177,7 @@ void UpdateMenu()
 			SetEvent(serverJoinCancelEvent);
 
 		RequestDisconnect();
+		DestroyMultiWorld();
 
 		title.go_to_multi = false;
 		title.game_start = false;
@@ -187,6 +240,7 @@ int main(int argc, char** argv)
 	glutInitWindowPosition(300, 150);
 
 	glutCreateWindow("Minecraft alpha 0.0.0");
+	gameWindow = GetActiveWindow();
 	glewExperimental = GL_TRUE;
 	if (glewInit() != GLEW_OK) {
 		std::cerr << "Unable to initialize GLEW ... exiting" << std::endl;
@@ -247,44 +301,52 @@ int main(int argc, char** argv)
 		serverJoinCancelEvent = NULL;
 	}
 
-	// TODO: 네트워크 종료 API가 구현되면 여기에서
-	// 승인된 연결의 송수신 스레드와 소켓 등을 정리한다.
+	// 창 종료 시 진행 중인 네트워크 연결 종료 요청 후 최대 1초 동안 정리 대기
+	RequestDisconnect();
+	const ULONGLONG disconnectDeadline = GetTickCount64() + 1000;
+	while (!FinishDisconnect() && GetTickCount64() < disconnectDeadline)
+		Sleep(10);
 
 	return 0;
 }
 
 //CreateWorld() 함수 정의
-void CreateWorld(int seed)
+void CreateWorld(int seed, World*& targetWorld, Character*& targetPlayer, bool hasSavedPos, glm::vec3 savedPos)
 {
+	if (world == targetWorld || player == targetPlayer)
+		SetActiveWorld(nullptr, nullptr);
+
 	// 기존 플레이어 삭제
-	if (player != nullptr)
+	if (targetPlayer != nullptr)
 	{
-		delete player;
-		player = nullptr;
+		delete targetPlayer;
+		targetPlayer = nullptr;
 	}
 
 	// 기존 월드 삭제
-	if (world != nullptr)
+	if (targetWorld != nullptr)
 	{
-		delete world;
-		world = nullptr;
+		delete targetWorld;
+		targetWorld = nullptr;
 	}
 
 	// 새로운 월드 생성
-	world = new World(seed);
-	world->GenerateWorld();
-	world->Init();
+	targetWorld = new World(seed);
+	targetWorld->GenerateWorld();
+	targetWorld->Init();
 
 	// 새로운 플레이어 생성
-	player = new Character(world);
-	player->Init();
+	const bool useSavedPos = hasSavedPos &&
+		std::isfinite(savedPos.x) && std::isfinite(savedPos.y) && std::isfinite(savedPos.z);
+	targetPlayer = useSavedPos ? new Character(targetWorld, savedPos) : new Character(targetWorld);
+	targetPlayer->Init();
 
 	// 플레이어 위치 설정
-	world->SetPlayerPos(player->camera.Position);
+	targetWorld->SetPlayerPos(targetPlayer->camera.Position);
+	if (useSavedPos)
+		targetWorld->Update();
 
-	// Renderer의 플레이어 참조 갱신
-	renderer.camera = &player->camera;
-	renderer.player = player;
+	SetActiveWorld(targetWorld, targetPlayer);
 }
 
 // 접속 실패 결과를 오류 화면 표시 문구로 변환
@@ -337,13 +399,16 @@ void StartMultiplayer()
 
 	case StartState::Connecting:
 	{
+		if (multi.message != "Connecting...")
+		{
+			state = StartState::Idle;
+			return;
+		}
 		JoinResult result;
 		if (!TakeJoinResult(result))
 			return;
 
 		state = StartState::Idle;
-		if (multi.message != "Connecting...")
-			return;
 		if (!result.success)
 		{
 			const char* reason = JoinErrorReason(result);
@@ -354,6 +419,12 @@ void StartMultiplayer()
 
 		// 서버 시드와 초기 패킷 개수 저장 후 로딩 화면 표시
 		pendingServerSeed = result.seed;
+		pendingHasSavedPos = result.hasSavedPos;
+		pendingSavedPos = glm::vec3(result.savedX, result.savedY, result.savedZ);
+		multi.message.clear();
+		multi.is_loading = true;
+		multi.initial_packet_count = result.initialPacketCount;
+		multi.applied_packet_count = 0;
 		multi.OpenLoading(result.initialPacketCount);
 		state = StartState::PreparingWorld;
 		glutPostRedisplay();
@@ -376,7 +447,7 @@ void StartMultiplayer()
 			glutPostRedisplay();
 			return;
 		}
-		CreateWorld(pendingServerSeed);
+		CreateWorld(pendingServerSeed, multiWorld, multiPlayer, pendingHasSavedPos, pendingSavedPos);
 		state = StartState::Loading;
 		return;
 
@@ -386,13 +457,16 @@ void StartMultiplayer()
 			state = StartState::Idle;
 			return;
 		}
-		if (!ProcessPackets(world))
+		if (!ProcessPackets(multiWorld))
 		{
 			state = StartState::Idle;
 			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
 			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
 			RequestDisconnect();
+
+			DestroyMultiWorld();
 			multi.OpenError("Disconnected", true);
+
 			glutPostRedisplay();
 			return;
 		}
@@ -405,6 +479,16 @@ void StartMultiplayer()
 		}
 		if (multi.applied_packet_count < multi.initial_packet_count)
 			return;
+
+		// 추가: 마지막 화면 갱신 전에 로딩이 끝나도 완료 출력 보장
+		std::cout << "\rLoading... 100%   " << std::endl;
+
+		// 초기 블록 변경 적용 후 최초 입장 스폰 높이 재조정
+		if (!pendingHasSavedPos && multiWorld != nullptr && multiPlayer != nullptr)
+		{
+			multiPlayer->SetPosition(multiWorld->GetStartPos());
+			multiWorld->SetPlayerPos(multiPlayer->camera.Position);
+		}
 
 		// 초기 패킷을 모두 적용하면 로딩 화면을 닫고 게임 시작
 		state = StartState::Idle;
@@ -449,7 +533,7 @@ void MultiplayerTimer(int)
 	else if (multiplayerPlaying)
 	{
 		// 일시정지 중에도 서버 패킷 적용과 연결 끊김 확인
-		if (!ProcessPackets(world))
+		if (!ProcessPackets(multiWorld))
 		{
 			// TODO: 연결 종료 함수와 종료 요청 연동
 			multiplayerPlaying = false;
@@ -468,7 +552,10 @@ void MultiplayerTimer(int)
 			glDisable(GL_CULL_FACE);
 			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
 			RequestDisconnect();
+
+			DestroyMultiWorld();
 			multi.OpenError("Disconnected", true);
+
 			glutPostRedisplay();
 		}
 	}
@@ -524,12 +611,15 @@ void Display()
 
 		// 2. 원격 플레이어
 		// 월드의 깊이 정보가 남아 있을 때 그려야 벽에 가려진다.
-		for (Character* remote : Remotes())
+		if (multiplayerPlaying)
 		{
-			if (remote == nullptr || remote == player)
-				continue;
+			for (Character* remote : Remotes())
+			{
+				if (remote == nullptr || remote == player)
+					continue;
 
-			renderer.RenderCharacter(remote);
+				renderer.RenderCharacter(remote);
+			}
 		}
 
 		// 3. 내 캐릭터
@@ -565,11 +655,7 @@ void Keyboard(unsigned char key, int x, int y)
 			title.Input_keyboard(key);
 			if (title.game_start)							// 게임 시작 누름
 			{
-				// 게임 시작 시 월드 생성 되도록 main 파일 수정
-				CreateWorld(dis(gen));
-
-				renderer.SetupGL();
-				glutSetCursor(GLUT_CURSOR_NONE);
+				EnterSingleplayer();
 			}
 		}
 	}
@@ -586,6 +672,9 @@ void Keyboard(unsigned char key, int x, int y)
 		{
 			pause.go_to_pause = true;
 			pause.escape = true;
+			left_button = false;
+			right_button = false;
+			player->ClearInput();
 
 			glDisable(GL_DEPTH_TEST);
 			glDisable(GL_CULL_FACE);
@@ -627,21 +716,44 @@ void IdleFunction()
     const double elapsed = std::chrono::duration<double>(now - previous).count();
     previous = now;
 
-    const bool playing = title.game_start && !pause.go_to_pause;
+    // 싱글은 일시정지 시 멈추고, 멀티는 일시정지 중에도 물리 및 원격 갱신 유지
+    const bool simulating = title.game_start && (!pause.go_to_pause || multiplayerPlaying);
+    const bool acceptInput = title.game_start && !pause.go_to_pause && IsGameWindowFocused();
+    static bool wasAcceptingInput = false;
 
-    if (playing && wasPlaying) {
-        const int steps = SimulationSteps(elapsed, accumulator);
-        if (steps > 0) {
-            const int midX = screenWidth / 2;
-            const int midY = screenHeight / 2;
-            // Mouse displacement is already accumulated: consume it only once.
-            player->camera.ProcessMouseMovement(nowX - midX, midY - nowY);
+    if (simulating && wasPlaying) {
+        const int midX = screenWidth / 2;
+        const int midY = screenHeight / 2;
+
+        if (!acceptInput) {
+            if (wasAcceptingInput) {
+                left_button = false;
+                right_button = false;
+                player->ClearInput();
+            }
+            wasAcceptingInput = false;
+        }
+        else if (!wasAcceptingInput) {
+            // 입력 재개 직후 시점 튐 방지를 위해 커서만 중앙 정렬
             glutWarpPointer(midX, midY);
             nowX = midX;
             nowY = midY;
+            wasAcceptingInput = true;
+        }
+
+        const int steps = SimulationSteps(elapsed, accumulator);
+        if (steps > 0) {
+            if (acceptInput) {
+                // Mouse displacement is already accumulated: consume it only once.
+                player->camera.ProcessMouseMovement(nowX - midX, midY - nowY);
+                glutWarpPointer(midX, midY);
+                nowX = midX;
+                nowY = midY;
+            }
 
             for (int i = 0; i < steps; ++i) {
-                player->Input();
+                if (acceptInput)
+                    player->Input();
                 player->Update();
                 world->SetPlayerPos(player->camera.Position);
                 world->Update();
@@ -691,13 +803,14 @@ void IdleFunction()
     }
     else {
         accumulator = 0.0;
-        if (playing) {
+        wasAcceptingInput = acceptInput;
+        if (acceptInput) {
             nowX = screenWidth / 2;
             nowY = screenHeight / 2;
             glutWarpPointer(nowX, nowY);
         }
     }
-    wasPlaying = playing;
+    wasPlaying = simulating;
     // Rendering is independent of the simulation frequency; no FPS cap or sleep.
     glutPostRedisplay();
 }
@@ -706,9 +819,9 @@ void SpecialKeyboard(int key, int x, int y)
 {
 	if (multi.is_open) multi.Input_specialkeyboard(key); // 멀티 IP 입력 화면
 
-	else if (title.game_start == false) title.Input_keyboard(key); // 타이틀
+	else if (title.game_start == false) title.Input_specialkeyboard(key); // 타이틀
 
-	else if (pause.go_to_pause) pause.Input_keyboard(key); // 게임 중 일시정지
+	else if (pause.go_to_pause) pause.Input_specialkeyboard(key); // 게임 중 일시정지
 
 	else player->SpecialKeyboardInput(key); // 게임 중
 
@@ -733,11 +846,7 @@ void Mouse(int button, int state, int x, int y)
 
 		if (title.game_start) // 게임 시작 누름
 		{
-			// 게임 시작 시 월드 생성 되도록 main파일 수정
-			CreateWorld(dis(gen));
-
-			renderer.SetupGL();
-			glutSetCursor(GLUT_CURSOR_NONE);
+			EnterSingleplayer();
 		}
 	}
 
@@ -763,7 +872,7 @@ void Mouse(int button, int state, int x, int y)
 
 void MouseWheel(int button, int dir, int x, int y)
 {
-	if (title.game_start)
+	if (title.game_start && !pause.go_to_pause && player != nullptr)
 	{
 		player->MouseWheelInput(dir);
 	}

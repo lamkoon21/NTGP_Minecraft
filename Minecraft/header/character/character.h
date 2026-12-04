@@ -24,9 +24,9 @@ private:
     GLint RightLegObj = characterReader[5].loadObj_normalize_center("resource/obj/character/character_right_leg.obj");
     unsigned int VBO = 0;
 
-    const float CHARACTER_SPEED[3] = { 0.08f, 0.16f, 0.04f };
-    const float MAX_SHAKE_DEG[3] = { 20.0f, 40.0f, 15.0f };
-    const float ADD_SHAKE_DEG[3] = { 2.0f, 4.0f, 1.5f };
+    const float CHARACTER_SPEED[3] = { 0.072f, 0.094f, 0.03f };
+    const float MAX_SHAKE_DEG[3] = { 20.0f, 30.0f, 12.0f };
+    const float ADD_SHAKE_DEG[3] = { 2.0f, 2.8f, 1.0f };
     
 
     glm::vec3 HeadPos;
@@ -44,6 +44,10 @@ private:
 
     float shake_deg = 0.0f;
     bool shake_state = true;
+    float walk_dist = 0.0f;
+    float walk_bob = 0.0f;
+    float crouch_amount = 0.0f;
+    float sprint_fov = 0.0f;
 
     // Reference swing duration: about one third of a second at 60 Hz.
     static constexpr int HAND_SWING_TICKS = 15;
@@ -54,17 +58,24 @@ private:
 
     int move_state = 0; // walk, run, crouch
     bool jump = false;
+    int jump_cooldown = 0;
 
     float speedX = 0.0f;
     float speedY = 0.0f;
     float speedZ = 0.0f;
     const float MAX_SPEED = 10.0;
-    const float GRAVITY_ACC = 9.8f;
+    const float GRAVITY_ACC = 8.9f;
 
     // OBJ vertices and joint offsets are authored in meters at scale 1.
     static constexpr float CHARACTER_HEIGHT = 1.8f;
+    static constexpr float CROUCH_HEIGHT = 1.5f;
+    static constexpr float CROUCH_BODY_DEG = 28.65f;
+    static constexpr float CROUCH_ARM_DEG = 22.92f;
     float box_interval = 0.27f;
     World* world;
+    bool IsCrouching() const { return !god_mode && move_state == 2; }
+    float GetCurrentHeight() const;
+    bool CanStandUp() const;
     void PosUpdate();
     void PhysicsUpdate();
     void BlockUpdate();
@@ -111,7 +122,10 @@ public:
     void RenderBlock(Shader* shader, bool firstPerson = false);
     void RenderFirstPersonArm(Shader* shader);
     bool IsFirstPerson() const { return camera_mode == 0; }
+    float GetFovOffset() const { return sprint_fov * 9.0f; }
+    void SetPosition(const glm::vec3& pos);
     void Input();
+    void ClearInput();
     void Update();
     glm::mat4 GetViewMatrix();
 

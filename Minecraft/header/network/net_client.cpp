@@ -711,8 +711,8 @@ bool ProcessPackets(World* world)
 				packetError = true;
 				break;
 			}
-			// 월드에 블록 변경 적용, 미생성 청크의 변경은 보류 목록에 보관
-			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type));
+			// 블록 변경은 순서대로 적용하고 메시 갱신은 수신 묶음 처리 후 진행
+			world->SetBlock(packet.x, packet.y, packet.z, static_cast<BlockType>(packet.block_type), false);
 			break;
 		}
 		default:
@@ -727,6 +727,9 @@ bool ProcessPackets(World* world)
 		if (initialPacket)
 			++net.initialPacketsApplied;
 	}
+
+	// 이번 수신 묶음에서 변경된 청크의 메시를 한 번씩 갱신
+	world->UpdateChangedMeshes();
 
 	// 패킷 오류를 연결 끊김으로 표시하고 송수신 종료 요청
 	if (packetError) {
@@ -974,9 +977,13 @@ void QueueMove(const Character* player)
 	}
 }
 
-// 로컬에서 실제로 파괴하거나 설치한 한 칸의 변경을 서버에 보낼 수 있도록 등록한다.
-void QueueBlockChange(int x, int y, int z, uint8_t blockType)
+// 멀티플레이에서 한 칸의 블록 변경 요청을 송신 버퍼에 등록하고 처리 여부 반환
+bool QueueBlockChange(int x, int y, int z, uint8_t blockType)
 {
+	// 멀티플레이 연결 상태가 아니면 로컬 월드에서 바로 변경하도록 false 반환
+	if (net.sock == INVALID_SOCKET || net.closing)
+		return false;
+
 	// 기존 수신 처리와 같은 월드 좌표 범위를 사용한다. 상한은 포함하지 않는다.
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
 	const int maxCoord = WORLD_MAX * ChunkWidth;
@@ -986,7 +993,7 @@ void QueueBlockChange(int x, int y, int z, uint8_t blockType)
 		y < 0 || y >= ChunkHeight ||
 		blockType > BlockType::BRICK)
 	{
-		return;
+		return true;
 	}
 
 	CS_BLOCK_CHANGE_PACKET packet{};
@@ -997,6 +1004,7 @@ void QueueBlockChange(int x, int y, int z, uint8_t blockType)
 
 	// 같은 칸도 '파괴 → 다시 설치'할 수 있으므로 변경이 일어난 순서대로 등록한다.
 	QueuePacketBytes(&packet, sizeof(packet));
+	return true;
 }
 
 bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent)

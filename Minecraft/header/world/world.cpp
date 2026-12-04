@@ -187,8 +187,19 @@ int World::GetTerrainHeight(int x, int z)
 
 glm::vec3 World::GetStartPos()
 {
-	float startHeight = chunks.find({ 0, 0 })->second->terrainHeight[ChunkWidth / 2][ChunkWidth / 2] + 0.5f;
-	return glm::vec3(static_cast<float>(ChunkWidth / 2) + 0.5f, startHeight, static_cast<float>(ChunkWidth / 2) + 0.5f);
+	const int spawnX = ChunkWidth / 2;
+	const int spawnZ = ChunkWidth / 2;
+	Chunk* startChunk = chunks.find({ 0, 0 })->second;
+
+	// 스폰 열에서 가장 높은 블록 바로 위 높이를 구하고, 전부 공기면 기본 지형 위 사용
+	float startHeight = static_cast<float>(startChunk->terrainHeight[spawnX][spawnZ]) + 1.0f;
+	for (int y = ChunkHeight - 1; y >= 0; --y) {
+		if (startChunk->blocks[spawnX][y][spawnZ] != BlockType::AIR) {
+			startHeight = static_cast<float>(y) + 1.0f;
+			break;
+		}
+	}
+	return glm::vec3(static_cast<float>(spawnX) + 0.5f, startHeight, static_cast<float>(spawnZ) + 0.5f);
 }
 
 void World::Init()
@@ -224,7 +235,7 @@ int World::WorldPosIsSolid(glm::vec3 pos)
 	}
 }
 
-void World::SetBlock(int x, int y, int z, BlockType type)
+void World::SetBlock(int x, int y, int z, BlockType type, bool updateMesh)
 {
 	// 청크 -19~19, 월드 좌표 -304~319, 높이 0~127
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
@@ -264,25 +275,35 @@ void World::SetBlock(int x, int y, int z, BlockType type)
 		return;
 
 	chunk->blocks[localX][y][localZ] = type;
-	chunk->ChangeMeshData();
+	changedChunks.insert(chunk);
 
-	// 경계의 블록을 바꾸면 이웃 청크의 보이는 면도 달라진다.
-	auto refreshNeighbor = [this](int cx, int cz)
+	// 경계 블록 변경으로 메시 갱신이 필요한 이웃 청크 등록
+	auto markNeighbor = [this](int cx, int cz)
 		{
 			auto neighbor = chunks.find({ cx, cz });
 			if (neighbor != chunks.end())
-				neighbor->second->ChangeMeshData();
+				changedChunks.insert(neighbor->second);
 		};
 
 	if (localX == 0)
-		refreshNeighbor(chunkX - 1, chunkZ);
+		markNeighbor(chunkX - 1, chunkZ);
 
 	if (localX == ChunkWidth - 1)
-		refreshNeighbor(chunkX + 1, chunkZ);
+		markNeighbor(chunkX + 1, chunkZ);
 
 	if (localZ == 0)
-		refreshNeighbor(chunkX, chunkZ - 1);
+		markNeighbor(chunkX, chunkZ - 1);
 
 	if (localZ == ChunkWidth - 1)
-		refreshNeighbor(chunkX, chunkZ + 1);
+		markNeighbor(chunkX, chunkZ + 1);
+
+	if (updateMesh)
+		UpdateChangedMeshes();
+}
+
+void World::UpdateChangedMeshes()
+{
+	for (Chunk* chunk : changedChunks)
+		chunk->ChangeMeshData();
+	changedChunks.clear();
 }

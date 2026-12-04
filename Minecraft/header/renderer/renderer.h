@@ -17,6 +17,7 @@ public:
     Renderer() {}
     Renderer(unsigned int* VBO, Camera* camera, Character* player, const unsigned int& SCR_WIDTH, const unsigned int& SCR_HEIGHT);
     glm::mat4 projection;
+    glm::mat4 projectionThirdPerson;
     Camera* camera;
     Shader lightingShader;
     Shader skyboxShader;
@@ -27,6 +28,7 @@ public:
     int screenWidth;
     int screenHeight;
 
+    glm::mat4 CurrentProjection() const;
     void SetupGL();
     void RenderSkyBox(Skybox* skybox);
     void RenderCharacter(Character* characer);
@@ -43,7 +45,8 @@ Renderer::Renderer(unsigned int* VBO, Camera* camera, Character* player, const u
     glGenVertexArrays(1, &VAO);
     this->camera = camera;
     this->player = player;
-    this->projection = glm::perspective(glm::radians(45.0f), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.01f, 150.0f);
+    this->projection = glm::perspective(glm::radians(70.0f), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.01f, 150.0f);
+    this->projectionThirdPerson = glm::perspective(glm::radians(55.0f), (float)SCR_WIDTH / (float)SCR_HEIGHT, 0.01f, 150.0f);
     lightingShader.setShader("shader/vertex.glsl", "shader/fragment.glsl");
     skyboxShader.setShader("shader/vertex_skybox.glsl", "shader/fragment_skybox.glsl");
     uiShader.setShader("shader/vertex_ui.glsl", "shader/fragment_ui.glsl");
@@ -52,6 +55,19 @@ Renderer::Renderer(unsigned int* VBO, Camera* camera, Character* player, const u
     screenHeight = SCR_HEIGHT;
 }
 
+
+glm::mat4 Renderer::CurrentProjection() const
+{
+    if (screenWidth <= 0 || screenHeight <= 0)
+        return projection;
+    const bool thirdPerson = (player != nullptr && !player->IsFirstPerson());
+    const float fovOffset = (player != nullptr) ? player->GetFovOffset() : 0.0f;
+    if (fovOffset <= 0.0f)
+        return thirdPerson ? projectionThirdPerson : projection;
+    const float baseFov = thirdPerson ? 55.0f : 70.0f;
+    return glm::perspective(glm::radians(baseFov + fovOffset),
+        static_cast<float>(screenWidth) / static_cast<float>(screenHeight), 0.01f, 150.0f);
+}
 
 void Renderer::SetupGL() {
     glEnable(GL_DEPTH_TEST);
@@ -63,8 +79,11 @@ void Renderer::SetScreenSize(int screenWidth, int screenHeight)
 {
     this->screenWidth = screenWidth;
     this->screenHeight = screenHeight;
-    if (screenHeight > 0)
-        this->projection = glm::perspective(glm::radians(45.0f), (float)screenWidth / (float)screenHeight, 0.01f, 150.0f);
+    if (screenWidth > 0 && screenHeight > 0) {
+        const float aspect = (float)screenWidth / (float)screenHeight;
+        this->projection = glm::perspective(glm::radians(70.0f), aspect, 0.01f, 150.0f);
+        this->projectionThirdPerson = glm::perspective(glm::radians(55.0f), aspect, 0.01f, 150.0f);
+    }
 }
 
 
@@ -79,13 +98,15 @@ void Renderer::RenderCharacter(Character* character)
     lightingShader.setVec3("lightColor", 1.0f, 1.0f, 1.0f);
 
     // view/projection transformations
-    lightingShader.setMat4("projection", projection);
+    const glm::mat4 activeProj = CurrentProjection();
+    lightingShader.setMat4("projection", activeProj);
     lightingShader.setVec3("viewPos", camera->Position);
     lightingShader.setMat4("view", player->GetViewMatrix());
 
     const bool localFirstPerson = character == player && player->IsFirstPerson();
     if (localFirstPerson) {
         if (!character->god_mode) character->RenderUI(&lightingShader);
+        if (screenWidth <= 0 || screenHeight <= 0) return;
         // Dedicated view-model pass. Remote players always use the world model.
         glClear(GL_DEPTH_BUFFER_BIT);
         lightingShader.setMat4("view", glm::mat4(1.0f));
@@ -100,7 +121,7 @@ void Renderer::RenderCharacter(Character* character)
     }
     UseTexture("block_atlas");
     character->RenderBlock(&lightingShader, localFirstPerson);
-    lightingShader.setMat4("projection", projection);
+    lightingShader.setMat4("projection", activeProj);
     lightingShader.setMat4("view", player->GetViewMatrix());
 
 }
@@ -132,7 +153,7 @@ void Renderer::RenderChunk(Chunk* chunk) {
     lightingShader.setVec3("lightColor", 1.0f, 1.0f, 1.0f);
 
     // view/projection transformations
-    lightingShader.setMat4("projection", projection);
+    lightingShader.setMat4("projection", CurrentProjection());
     lightingShader.setVec3("viewPos", camera->Position);
     lightingShader.setMat4("view", player->GetViewMatrix());
 
@@ -151,7 +172,7 @@ void Renderer::RenderSkyBox(Skybox* skybox)
     UseTexture("skybox");
     skyboxShader.use();
     skyboxShader.setMat4("view", glm::mat3(player->GetViewMatrix()));
-    skyboxShader.setMat4("projection", projection);
+    skyboxShader.setMat4("projection", CurrentProjection());
 
     skybox->Render();
     glDepthFunc(GL_LESS);
@@ -172,7 +193,7 @@ void Renderer::RenderUI(UI* ui, Character* player)
     uiShader.use();
     glEnable(GL_SCISSOR_TEST);
     UseTexture("item_ui");
-    ui->Render(screenWidth, screenHeight);
+    ui->Render(screenWidth, screenHeight, player->IsFirstPerson());
     UseTexture("select_item_ui");
     ui->Render2(screenWidth, screenHeight, player->block_kind);
     glDisable(GL_SCISSOR_TEST);

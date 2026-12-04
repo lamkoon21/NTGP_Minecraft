@@ -412,6 +412,26 @@ public:
 	{
 		switch (key)
 		{
+		case 13: // ENTER
+			if (select_menu == 1)
+				game_start = true;
+			else if (select_menu == 2)
+				go_to_multi = true;
+			else if (select_menu == -1)
+			{
+				glutLeaveMainLoop();
+				return;
+			}
+
+			select_menu = 0;
+			break;
+		}
+	}
+
+	void Input_specialkeyboard(int key)
+	{
+		switch (key)
+		{
 		case GLUT_KEY_UP:
 			if (select_menu == 0 || select_menu == 2)
 				select_menu = 1;
@@ -428,20 +448,6 @@ public:
 				select_menu = 2;
 			else
 				select_menu = -1;
-			break;
-
-		case 13: // ENTER
-			if (select_menu == 1)
-				game_start = true;
-			else if (select_menu == 2)
-				go_to_multi = true;
-			else if (select_menu == -1)
-			{
-				glutLeaveMainLoop();
-				return;
-			}
-
-			select_menu = 0;
 			break;
 		}
 	}
@@ -460,8 +466,11 @@ public:
 			}
 
 			// multiplayer button
-			else if (select_menu == 2)
+			else if (-0.45f < x && x < 0.45f && -0.25f < y && y < -0.09f)
+			{
 				go_to_multi = true;
+				select_menu = 0;
+			}
 
 			//quit button
 			if (0.013f < x && x < 0.45f && -0.73f < y && y < -0.57f)
