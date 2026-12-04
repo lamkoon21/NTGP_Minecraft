@@ -719,31 +719,18 @@ void Character::BlockUpdate()
         std::pair<int, int> chunkPos = world->GetChunkPosFromWorldPos(selectBlockPos);
         // find chunk
         if (world->chunks.find({ chunkPos.first, chunkPos.second }) != world->chunks.end()) {
-            Chunk* chunk = world->chunks.find({ chunkPos.first, chunkPos.second })->second;
+
             std::pair<int, int> blockPos = world->GetBlockPosFromWorldPos(selectBlockPos);
             int by = static_cast<int>(selectBlockPos.y);
             const int worldX = chunkPos.first * ChunkWidth + blockPos.first;
             const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
 
-            // 멀티플레이에서는 요청만 등록하고 서버 결과로 반영, 싱글플레이에서는 즉시 파괴
-            if (!QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR))) {
-                chunk->blocks[blockPos.first][by][blockPos.second] = BlockType::AIR;
-                chunk->ChangeMeshData();
+            // 12/04 수정
+            // 선택한 블록을 내 월드에서 먼저 파괴한다. 경계면의 이웃 메시도 함께 갱신된다.
+            world->SetBlock(worldX, by, worldZ, BlockType::AIR);
 
-                if (blockPos.first == 0 && world->chunks.find({ chunkPos.first - 1, chunkPos.second }) != world->chunks.end()) {
-                    //world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->blocks[15][by][blockPos.second] = BlockType::AIR;
-                    world->chunks.find({ chunkPos.first - 1, chunkPos.second })->second->ChangeMeshData();
-                }
-                if (blockPos.first == 15 && world->chunks.find({ chunkPos.first + 1, chunkPos.second }) != world->chunks.end()) {
-                    world->chunks.find({ chunkPos.first + 1, chunkPos.second })->second->ChangeMeshData();
-                }
-                if (blockPos.second == 0 && world->chunks.find({ chunkPos.first, chunkPos.second - 1 }) != world->chunks.end()) {
-                    world->chunks.find({ chunkPos.first, chunkPos.second - 1 })->second->ChangeMeshData();
-                }
-                if (blockPos.second == 15 && world->chunks.find({ chunkPos.first, chunkPos.second + 1 }) != world->chunks.end()) {
-                    world->chunks.find({ chunkPos.first, chunkPos.second + 1 })->second->ChangeMeshData();
-                }
-            }
+            // 방금 변경한 월드 좌표와 AIR를 서버 송신 큐에 등록한다.
+            QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR));
             del_block_time = 15.0f;
         }
     }
@@ -775,9 +762,11 @@ void Character::BlockUpdate()
                 const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
                 const BlockType type = blocks[block_kind];
 
-                // 멀티플레이에서는 요청만 등록하고 서버 결과로 반영, 싱글플레이에서는 즉시 설치
-                if (!QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type)))
-                    world->SetBlock(worldX, by, worldZ, type);
+                // 빈칸과 플레이어 충돌 검사를 통과한 위치에 선택한 블록을 먼저 설치한다.
+                world->SetBlock(worldX, by, worldZ, type);
+
+                // 슬롯 번호가 아니라 실제 BlockType인 blocks[block_kind]의 값을 보낸다.
+                QueueBlockChange(worldX, by, worldZ, static_cast<uint8_t>(type));
 
                 add_block_time = 15.0f;
                 if (hand_swing_ticks == 0)
