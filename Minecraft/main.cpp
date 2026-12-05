@@ -24,8 +24,6 @@ std::uniform_int_distribution<int> dis(0, 1000);
 int pendingServerSeed = 0;
 static bool pendingHasSavedPos = false;
 static glm::vec3 pendingSavedPos(0.0f);
-HANDLE serverJoinThread = NULL;
-HANDLE serverJoinCancelEvent = NULL;
 constexpr unsigned int multiTimerInterval = 50;
 static bool multiTimerActive = false;
 static bool multiplayerPlaying = false;
@@ -173,9 +171,6 @@ void UpdateMenu()
 	// 멀티 화면 또는 일시정지 -> 타이틀
 	else if (multi.go_to_title || pause.go_to_title)
 	{
-		if (serverJoinThread != NULL)
-			SetEvent(serverJoinCancelEvent);
-
 		RequestDisconnect();
 		DestroyMultiWorld();
 
@@ -268,38 +263,6 @@ int main(int argc, char** argv)
 
 	glutSetOption(GLUT_ACTION_ON_WINDOW_CLOSE, GLUT_ACTION_CONTINUE_EXECUTION);
 	glutMainLoop();
-	// 접속 중인 작업이 있으면 취소하고 종료를 기다린다.
-	if (serverJoinThread != NULL)
-	{
-		if (serverJoinCancelEvent == NULL ||
-			!SetEvent(serverJoinCancelEvent))
-		{
-			std::cerr << "Failed to cancel the connection task.\n";
-			return EXIT_FAILURE;
-		}
-
-		const DWORD waitResult =
-			WaitForSingleObject(serverJoinThread, INFINITE);
-
-		if (waitResult != WAIT_OBJECT_0)
-		{
-			std::cerr << "Failed to wait for the connection task.\n";
-			return EXIT_FAILURE;
-		}
-
-		CloseHandle(serverJoinThread);
-		serverJoinThread = NULL;
-	}
-
-	// 접속 스레드가 종료된 뒤 미승인 소켓을 정리한다.
-	// 미승인 소켓이 없으면 아무 작업도 하지 않는다.
-	FinishServerJoin(false);
-
-	if (serverJoinCancelEvent != NULL)
-	{
-		CloseHandle(serverJoinCancelEvent);
-		serverJoinCancelEvent = NULL;
-	}
 
 	// 창 종료 시 진행 중인 네트워크 연결 종료 요청 후 최대 1초 동안 정리 대기
 	RequestDisconnect();
@@ -512,14 +475,8 @@ void MultiplayerTimer(int)
 
 	// 타이틀이나 일시정지 화면에서도 실행되는 타이머에서 종료 정리를 진행한다.
 	if (!FinishDisconnect()) {
-		// 이전 연결의 스레드가 아직 살아 있다. 정리 중 들어온 재접속 요청은 지운다.
-		multi.request_connect = false;
-
-		// 이번 호출은 바로 끝내고 50ms 뒤에 다시 확인한다.
-		// 화면을 이미 닫았더라도 이 예약 덕분에 정리가 끝날 때까지 타이머가 이어진다.
+		// 정리 완료 전 재접속 요청은 유지하고 50ms 뒤 재확인
 		glutTimerFunc(multiTimerInterval, MultiplayerTimer, 0);
-
-		// 함수 끝의 일반 타이머 예약까지 실행해 중복 예약하지 않도록 한다.
 		return;
 	}
 
@@ -529,35 +486,6 @@ void MultiplayerTimer(int)
 	{
 		StartMultiplayer();
 		multiplayerPlaying = title.game_start;
-	}
-	else if (multiplayerPlaying)
-	{
-		// 일시정지 중에도 서버 패킷 적용과 연결 끊김 확인
-		if (!ProcessPackets(multiWorld))
-		{
-			// TODO: 연결 종료 함수와 종료 요청 연동
-			multiplayerPlaying = false;
-			title.game_start = false;
-			wasPlaying = false;
-			left_button = false;
-			right_button = false;
-			pause.go_to_title = false;
-			pause.go_to_pause = false;
-			pause.escape = false;
-			pause.select_pause_menu = 0;
-			glutIdleFunc(NULL);
-
-			// 오류 화면에 맞게 3D 화면 설정 해제와 마우스 커서 복원
-			glDisable(GL_DEPTH_TEST);
-			glDisable(GL_CULL_FACE);
-			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
-			RequestDisconnect();
-
-			DestroyMultiWorld();
-			multi.OpenError("Disconnected", true);
-
-			glutPostRedisplay();
-		}
 	}
 
 	// 멀티 화면 애니메이션
@@ -715,6 +643,32 @@ void IdleFunction()
     const auto now = Clock::now();
     const double elapsed = std::chrono::duration<double>(now - previous).count();
     previous = now;
+
+    // 게임 중 수신 패킷 적용 및 연결 끊김 시 오류 화면 전환
+    if (multiplayerPlaying && !ProcessPackets(multiWorld)) {
+        multiplayerPlaying = false;
+        title.game_start = false;
+        wasPlaying = false;
+        left_button = false;
+        right_button = false;
+        pause.go_to_title = false;
+        pause.go_to_pause = false;
+        pause.escape = false;
+        pause.select_pause_menu = 0;
+        glutIdleFunc(NULL);
+
+        // 오류 화면에 맞게 3D 화면 설정 해제와 마우스 커서 복원
+        glDisable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
+        glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
+        RequestDisconnect();
+
+        DestroyMultiWorld();
+        multi.OpenError("Disconnected", true);
+
+        glutPostRedisplay();
+        return;
+    }
 
     // 싱글은 일시정지 시 멈추고, 멀티는 일시정지 중에도 물리 및 원격 갱신 유지
     const bool simulating = title.game_start && (!pause.go_to_pause || multiplayerPlaying);

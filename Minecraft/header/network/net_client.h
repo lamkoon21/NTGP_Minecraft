@@ -27,9 +27,6 @@ struct JoinResult
 // 원격 플레이어 목록 반환
 const std::vector<Character*>& Remotes();
 
-// 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
-void SendMove(const Character* player);
-
 // 추가
 // 내 위치, 시선, 슬롯, 이동 모드가 바뀌었으면 이동 패킷을 송신 버퍼에 등록한다.
 void QueueMove(const Character* player);
@@ -58,8 +55,6 @@ bool FinishDisconnect();
 DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
 DWORD WINAPI SendThread(LPVOID arg);
-bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent = NULL);
-bool FinishServerJoin(bool acceptJoin);
 
 // 메인 스레드의 고정 갱신에서 원격 캐릭터 상태를 적용한다.
 void UpdateRemotes();

@@ -22,6 +22,7 @@ static constexpr DWORD SEND_TIMEOUT_MS = 5 * 60 * 1000;
 typedef struct ReceivedPacket
 {
 	char data[MAX_PACKET_SIZE];
+	ULONGLONG receivedAt = 0; // RecvThread에서 패킷 추출을 마친 시각
 } ReceivedPacket;
 
 // 서버 처리 완료 응답을 기다리는 블록 변경 요청 정보
@@ -80,9 +81,6 @@ typedef struct NetClient
 	HANDLE connectDoneEvent = NULL;
 	HANDLE sendThread = NULL;
 	JoinResult joinResult;
-
-	SOCKET pendingJoinSocket = INVALID_SOCKET;	// 입장 결과 승인 전 보관하는 소켓
-	uint8_t pendingJoinPlayerId = MAX_PLAYERS;	// 입장 결과 승인 전 보관하는 내 ID
 	bool closing = false;						// 연결 종료 요청 진행 여부
 
 } NetClient;
@@ -97,7 +95,7 @@ bool BeginConnect(const char* ipv4)
 		net.recvThread != NULL || net.sendThread != NULL || net.quitEvent != NULL)
 		return false;
 	if (ipv4 == nullptr || ipv4[0] == '\0' || strlen(ipv4) >= sizeof(net.connectIp) ||
-		net.sock != INVALID_SOCKET || net.pendingJoinSocket != INVALID_SOCKET)
+		net.sock != INVALID_SOCKET)
 		return false;
 
 	strcpy_s(net.connectIp, sizeof(net.connectIp), ipv4);
@@ -168,8 +166,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 	if (client->quitEvent == NULL || client->connectDoneEvent == NULL ||
 		client->sock != INVALID_SOCKET || client->recvThread != NULL ||
 		client->sendThread != NULL || client->sendEvent != NULL ||
-		client->queueCSInitialized || client->sendCSInitialized ||
-		client->pendingJoinSocket != INVALID_SOCKET) {
+		client->queueCSInitialized || client->sendCSInitialized) {
 		client->joinResult = {};
 		client->joinResult.errorMessage = "Connection is not ready";
 		if (client->connectDoneEvent != NULL)
@@ -270,11 +267,9 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// TCP_NODELAY와 블로킹 송신 제한 시간 설정, 송수신 및 연결 종료 이벤트 등록
+		// TCP_NODELAY 설정 및 송수신과 연결 종료 이벤트 등록
 		BOOL nodelay = TRUE;
-		DWORD sendTimeout = SEND_TIMEOUT_MS;
 		if (setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay)) == SOCKET_ERROR ||
-			setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, (const char*)&sendTimeout, sizeof(sendTimeout)) == SOCKET_ERROR ||
 			WSAEventSelect(sock, socketEvent, FD_READ | FD_WRITE | FD_CLOSE) == SOCKET_ERROR) {
 			error = "Socket setup failed";
 			break;
@@ -383,10 +378,8 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// 소켓 이벤트 등록 해제 및 블로킹 모드 복구
-		u_long nonblocking = 0;
-		if (WSAEventSelect(sock, NULL, 0) == SOCKET_ERROR ||
-			ioctlsocket(sock, FIONBIO, &nonblocking) == SOCKET_ERROR) {
+		// 접속용 소켓 이벤트 등록 해제, 소켓은 논블로킹 유지
+		if (WSAEventSelect(sock, NULL, 0) == SOCKET_ERROR) {
 			error = "Socket setup failed";
 			break;
 		}
@@ -515,6 +508,8 @@ DWORD WINAPI RecvThread(LPVOID arg)
 
 		// 버퍼의 남은 공간에 서버 데이터 수신
 		const int received = recv(sock, buf + len, BUF_SIZE - len, 0);
+		if (received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+			continue;
 		if (received <= 0)
 			break;
 		len += received;
@@ -533,6 +528,7 @@ DWORD WINAPI RecvThread(LPVOID arg)
 				receiving = false;
 				break;
 			}
+			packet.receivedAt = GetTickCount64();
 
 			// 임계 영역 안에서 수신 패킷을 큐에 복사
 			EnterCriticalSection(&client->queueCS);
@@ -547,6 +543,36 @@ DWORD WINAPI RecvThread(LPVOID arg)
 		SetEvent(client->quitEvent);
 
 	return 0;
+}
+
+// 논블로킹 소켓으로 송신 버퍼 전체 전송
+static bool SendNonBlocking(SOCKET sock, HANDLE quitEvent, const char* data, int len)
+{
+	int sent = 0;
+	ULONGLONG deadline = GetTickCount64() + SEND_TIMEOUT_MS;
+	while (sent < len)
+	{
+		if (WaitForSingleObject(quitEvent, 0) != WAIT_TIMEOUT || GetTickCount64() >= deadline)
+			return false;
+
+		const int bytes = send(sock, data + sent, len - sent, 0);
+		if (bytes > 0)
+		{
+			sent += bytes;
+			deadline = GetTickCount64() + SEND_TIMEOUT_MS;
+			continue;
+		}
+		if (bytes == 0 || WSAGetLastError() != WSAEWOULDBLOCK)
+			return false;
+
+		fd_set writeset;
+		FD_ZERO(&writeset);
+		FD_SET(sock, &writeset);
+		timeval timeout = { 0, SELECT_TIMEOUT_MS * 1000 };
+		if (select(0, NULL, &writeset, NULL, &timeout) == SOCKET_ERROR)
+			return false;
+	}
+	return true;
 }
 
 // 송신 버퍼 전송
@@ -582,7 +608,8 @@ DWORD WINAPI SendThread(LPVOID arg)
 			nextPing = GetTickCount64() + PING_INTERVAL_MS;
 		}
 
-		if (!buffer.empty() && !SendBuffer(client->sock, buffer.data(), static_cast<int>(buffer.size())))
+		if (!buffer.empty() &&
+			!SendNonBlocking(client->sock, client->quitEvent, buffer.data(), static_cast<int>(buffer.size())))
 			break;
 		buffer.clear();
 	}
@@ -608,10 +635,12 @@ bool ProcessPackets(World* world)
 	packets.swap(net.packets);
 	LeaveCriticalSection(&net.queueCS);
 
-	// 플레이어 좌표와 각도의 유효성, 슬롯과 이동 모드 범위 검사
+	// 플레이어 좌표와 각도의 유효성, 허용 좌표 범위, 슬롯과 이동 모드 범위 검사
 	auto isValidState = [](const PlayerState& state) {
 		return std::isfinite(state.x) && std::isfinite(state.y) && std::isfinite(state.z) &&
 			std::isfinite(state.yaw) && std::isfinite(state.pitch) &&
+			std::abs(state.x) <= 1000.0f && std::abs(state.z) <= 1000.0f &&
+			state.y >= -200.0f && state.y <= 1000.0f &&
 			state.pitch >= -89.0f && state.pitch <= 89.0f &&
 			state.block_kind < 9 && state.flags <= 2;
 	};
@@ -717,7 +746,7 @@ bool ProcessPackets(World* world)
 			// 최신 스냅샷의 틱과 시각으로 보간 시간 기준 갱신
 			if (!net.hasSnapshot || packet.tick > net.lastSnapshotTick) {
 				net.lastSnapshotTick = packet.tick;
-				net.lastSnapshotTime = GetTickCount64();
+				net.lastSnapshotTime = received.receivedAt;
 				net.hasSnapshot = true;
 			}
 			break;
@@ -894,9 +923,10 @@ void UpdateRemotes()
 	// lastSnapshotTime과 동일한 시간 기준을 사용한다.
 	// 마지막 스냅샷 처리 후 경과 시간 계산
 	const ULONGLONG now = GetTickCount64();
+	const ULONGLONG elapsedMs = now > net.lastSnapshotTime ? (now - net.lastSnapshotTime) : 0;
 
 	const double elapsedSeconds =
-		static_cast<double>(now - net.lastSnapshotTime) / 1000.0;
+		static_cast<double>(elapsedMs) / 1000.0;
 
 	// 현재 서버 틱 계산
 	// 마지막 스냡샷 + 경과 시간 * 서버 속도
@@ -934,13 +964,6 @@ void UpdateRemotes()
 			state.flags
 		);
 	}
-}
-
-// 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
-void SendMove(const Character* player)
-{
-	// 기존 호출도 송신 큐를 거쳐 SendThread에서 전송한다.
-	QueueMove(player);
 }
 
 // 이동·블록 패킷의 바이트를 송신 버퍼에 복사하고 SendThread를 깨운다.
@@ -1093,153 +1116,6 @@ bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType)
 	net.pendingBlockRequests.push_back({ packet.seq, x, y, z });
 
 	world->SetBlock(x, y, z, static_cast<BlockType>(blockType), true);
-	return true;
-}
-
-bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent)
-{
-	// 서버 주소가 없거나 이미 연결된 경우 접속 요청 거절
-	if (ipv4 == nullptr || net.sock != INVALID_SOCKET || net.recvThread != NULL ||
-		net.pendingJoinSocket != INVALID_SOCKET)
-		return false;
-
-	if (cancelEvent != NULL && WaitForSingleObject(cancelEvent, 0) == WAIT_OBJECT_0)
-		return false;
-
-	// IPv4 입력값 확인 및 서버 포트를 포함한 접속 주소 구성
-	sockaddr_in address{};
-	address.sin_family = AF_INET;
-	address.sin_port = htons(SERVER_PORT);
-	if (inet_pton(AF_INET, ipv4, &address.sin_addr) != 1)
-		return false;
-
-	// Winsock 초기화
-	if (!net.winsockStarted) {
-		WSADATA data{};
-		if (WSAStartup(MAKEWORD(2, 2), &data) != 0)
-			return false;
-		net.winsockStarted = true;
-	}
-
-	// TCP 소켓 생성
-	const SOCKET sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-	if (sock == INVALID_SOCKET)
-		return false;
-
-	const WSAEVENT socketEvent = WSACreateEvent();
-	if (socketEvent == WSA_INVALID_EVENT ||
-		WSAEventSelect(sock, socketEvent, FD_CONNECT) == SOCKET_ERROR) {
-		closesocket(sock);
-		if (socketEvent != WSA_INVALID_EVENT)
-			WSACloseEvent(socketEvent);
-		return false;
-	}
-
-	const HANDLE events[] = { socketEvent, cancelEvent };
-	const DWORD eventCount = cancelEvent == NULL ? 1 : 2;
-
-	// 서버에 TCP 연결 요청
-	bool connected = connect(sock, (const sockaddr*)&address, sizeof(address)) == 0;
-	if (!connected && WSAGetLastError() == WSAEWOULDBLOCK &&
-		WaitForMultipleObjects(eventCount, events, FALSE, INFINITE) == WAIT_OBJECT_0) {
-		WSANETWORKEVENTS socketEvents{};
-		connected = WSAEnumNetworkEvents(sock, socketEvent, &socketEvents) == 0 &&
-			(socketEvents.lNetworkEvents & FD_CONNECT) &&
-			socketEvents.iErrorCode[FD_CONNECT_BIT] == 0;
-	}
-
-	// 작은 패킷의 전송 지연을 줄이기 위한 TCP_NODELAY 설정
-	BOOL nodelay = TRUE;
-	SC_JOIN_OK_PACKET packet{};
-	const int packetSize = sizeof(packet);
-	int received = 0;
-
-	if (connected &&
-		WSAEventSelect(sock, socketEvent, FD_READ | FD_CLOSE) == 0 &&
-		setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay)) == 0) {
-		// 서버 입장 제한 시간 10초 적용
-		const ULONGLONG deadline = GetTickCount64() + 10000;
-		while (received < packetSize) {
-			const ULONGLONG now = GetTickCount64();
-			if (now >= deadline)
-				break;
-
-			const int bytes = recv(sock, (char*)&packet + received, packetSize - received, 0);
-			if (bytes > 0) {
-				received += bytes;
-				continue;
-			}
-			if (bytes == 0 || WSAGetLastError() != WSAEWOULDBLOCK)
-				break;
-
-			WSANETWORKEVENTS socketEvents{};
-			if (WaitForMultipleObjects(eventCount, events, FALSE, (DWORD)(deadline - now)) != WAIT_OBJECT_0 ||
-				WSAEnumNetworkEvents(sock, socketEvent, &socketEvents) == SOCKET_ERROR)
-				break;
-		}
-	}
-
-	// 입장 허가 패킷을 확인한 뒤 수신 스레드에서 쓰는 블로킹 모드로 복구
-	u_long nonblocking = 0;
-	const bool joined = received == packetSize && packet.header.type == SC_JOIN_OK &&
-		packet.header.size == packetSize && packet.id < MAX_PLAYERS &&
-		(cancelEvent == NULL || WaitForSingleObject(cancelEvent, 0) == WAIT_TIMEOUT) &&
-		WSAEventSelect(sock, NULL, 0) == 0 &&
-		ioctlsocket(sock, FIONBIO, &nonblocking) == 0;
-
-	if (!joined)
-		closesocket(sock);
-	WSACloseEvent(socketEvent);
-	if (!joined)
-		return false;
-
-	// 서버 입장 결과 보관
-	net.pendingJoinSocket = sock;
-	net.pendingJoinPlayerId = packet.id;
-	if (cancelEvent == NULL && !FinishServerJoin(true))
-		return false;
-
-	outPlayerId = packet.id;
-	outSeed = packet.seed;
-	return true;
-}
-
-bool FinishServerJoin(bool acceptJoin)
-{
-	if (net.pendingJoinSocket == INVALID_SOCKET)
-		return false;
-
-	const SOCKET sock = net.pendingJoinSocket;
-	net.pendingJoinSocket = INVALID_SOCKET;
-	if (!acceptJoin) {
-		closesocket(sock);
-		return false;
-	}
-
-	// 임계 영역 초기화
-	if (!InitializeCriticalSectionAndSpinCount(&net.queueCS, 0)) {
-		closesocket(sock);
-		return false;
-	}
-	net.queueCSInitialized = true;
-
-	// 수신 스레드에서 사용할 소켓과 연결 상태 준비
-	net.sock = sock;
-	net.playerId = net.pendingJoinPlayerId;
-	net.disconnected = false;
-
-	// 서버의 후속 패킷을 받을 수신 스레드 생성
-	net.recvThread = CreateThread(NULL, 0, RecvThread, &net, 0, NULL);
-	if (net.recvThread == NULL) {
-		// 스레드 생성 실패 시 이번 접속의 소켓과 임계 영역 정리
-		closesocket(sock);
-		net.sock = INVALID_SOCKET;
-		net.playerId = MAX_PLAYERS;
-		DeleteCriticalSection(&net.queueCS);
-		net.queueCSInitialized = false;
-		return false;
-	}
-
 	return true;
 }
 
