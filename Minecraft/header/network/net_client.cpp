@@ -22,7 +22,6 @@ static constexpr DWORD SEND_TIMEOUT_MS = 5 * 60 * 1000;
 typedef struct ReceivedPacket
 {
 	char data[MAX_PACKET_SIZE];
-	ULONGLONG receivedAt = 0; // RecvThread에서 패킷 추출을 마친 시각
 } ReceivedPacket;
 
 // 서버 처리 완료 응답을 기다리는 블록 변경 요청 정보
@@ -47,11 +46,8 @@ typedef struct NetClient
 	HANDLE recvThread = NULL;
 	// 서버의 플레이어 ID별 원격 캐릭터와 보간 상태
 	std::vector<Character*> remotes;		// 내 캐릭터를 제외한 원격 플레이어 목록
-	std::vector<RemotePlayer> remoteStates;	// 원격 플레이어의 스냅샷 보간 버퍼
+	std::vector<RemotePlayer> remoteStates;	// 원격 플레이어의 목표 추적 보간 상태
 	uint32_t initialPacketsApplied = 0;	// 게임에 적용을 마친 초기 패킷 수
-	uint32_t lastSnapshotTick = 0;		// 보간 시간의 기준이 되는 서버 틱
-	ULONGLONG lastSnapshotTime = 0;		// 최신 스냅샷 처리 시각 (ms)
-	bool hasSnapshot = false;			// 첫 스냅샷 처리 여부
 	bool winsockStarted = false;		// Winsock 초기화 성공 여부 기록, 재접속 시 중복 초기화 방지
 
 	std::queue<ReceivedPacket> packets;	// 게임 갱신에서 처리할 수신 패킷 목록
@@ -130,12 +126,9 @@ bool TakeJoinResult(JoinResult& outResult)
 		return false;
 
 	outResult = net.joinResult;
-	// 입장 성공 시 초기 패킷 적용 수와 보간 시간 기준 초기화
+	// 입장 성공 시 초기 패킷 적용 수와 전송 상태 초기화
 	if (outResult.success) {
 		net.initialPacketsApplied = 0;
-		net.lastSnapshotTick = 0;
-		net.lastSnapshotTime = 0;
-		net.hasSnapshot = false;
 		//추가
 		// 새 접속의 첫 상태는 이전 접속의 마지막 상태와 같아도 서버에 알려야 한다.
 		net.hasQueuedMove = false;
@@ -528,7 +521,6 @@ DWORD WINAPI RecvThread(LPVOID arg)
 				receiving = false;
 				break;
 			}
-			packet.receivedAt = GetTickCount64();
 
 			// 임계 영역 안에서 수신 패킷을 큐에 복사
 			EnterCriticalSection(&client->queueCS);
@@ -639,8 +631,8 @@ bool ProcessPackets(World* world)
 	auto isValidState = [](const PlayerState& state) {
 		return std::isfinite(state.x) && std::isfinite(state.y) && std::isfinite(state.z) &&
 			std::isfinite(state.yaw) && std::isfinite(state.pitch) &&
-			std::abs(state.x) <= 1000.0f && std::abs(state.z) <= 1000.0f &&
-			state.y >= -200.0f && state.y <= 1000.0f &&
+			std::abs(state.x) <= 10000.0f && std::abs(state.z) <= 10000.0f &&
+			state.y >= -200.0f && state.y <= 10000.0f &&
 			state.pitch >= -89.0f && state.pitch <= 89.0f &&
 			state.block_kind < 9 && state.flags <= 2;
 	};
@@ -696,7 +688,7 @@ bool ProcessPackets(World* world)
 				Character* remote = net.remotes[packet.id];
 				const PlayerState& state = packet.state;
 				remote->ApplyRemoteState(glm::vec3(state.x, state.y, state.z),
-					state.yaw, state.pitch, state.block_kind, state.flags);
+					state.yaw, state.pitch, state.block_kind, state.flags, state.swing_seq);
 			}
 			break;
 		}
@@ -742,17 +734,11 @@ bool ProcessPackets(World* world)
 			}
 			if (packetError)
 				break;
-			// ID별 보간 버퍼에 서버 틱과 플레이어 상태 저장
+			// ID별 원격 보간 상태에 서버 틱과 플레이어 상태 반영
 			for (int i = 0; i < packet.count; ++i) {
 				const SnapshotEntry& entry = packet.players[i];
 				if (entry.id != net.playerId && entry.id < net.remotes.size() && net.remotes[entry.id] != nullptr)
 					net.remoteStates[entry.id].Push(packet.tick, entry.state);
-			}
-			// 최신 스냅샷의 틱과 시각으로 보간 시간 기준 갱신
-			if (!net.hasSnapshot || packet.tick > net.lastSnapshotTick) {
-				net.lastSnapshotTick = packet.tick;
-				net.lastSnapshotTime = received.receivedAt;
-				net.hasSnapshot = true;
 			}
 			break;
 		}
@@ -900,9 +886,6 @@ bool FinishDisconnect()
 	net.remoteStates.clear();
 	net.playerId = INVALID_PLAYER_ID;
 	net.initialPacketsApplied = 0;
-	net.lastSnapshotTick = 0;
-	net.lastSnapshotTime = 0;
-	net.hasSnapshot = false;
 	net.disconnected = false;
 	net.joinResult = {};
 	net.closing = false;
@@ -916,56 +899,30 @@ const std::vector<Character*>& Remotes()
 
 void UpdateRemotes()
 {
-	// 갱신할 수 있는 상태인지 확인
-	if (!net.hasSnapshot ||
-		net.disconnected.load() ||
-		net.joinResult.tickRate == 0)
-	{
+	if (net.disconnected.load())
 		return;
-	}
-
-	// lastSnapshotTime과 동일한 시간 기준을 사용한다.
-	// 마지막 스냅샷 처리 후 경과 시간 계산
-	const ULONGLONG now = GetTickCount64();
-	const ULONGLONG elapsedMs = now > net.lastSnapshotTime ? (now - net.lastSnapshotTime) : 0;
-
-	const double elapsedSeconds =
-		static_cast<double>(elapsedMs) / 1000.0;
-
-	// 현재 서버 틱 계산
-	// 마지막 스냡샷 + 경과 시간 * 서버 속도
-	const double estimatedServerTick =
-		static_cast<double>(net.lastSnapshotTick) +
-		elapsedSeconds * static_cast<double>(net.joinResult.tickRate);
-
-	// HTML 설계: 서버보다 2틱 이전 상태를 표시한다.
-	// 20 TPS에서는 100ms에 해당한다.
-	const double renderTick = estimatedServerTick - 2.0;
-
 
 	for (std::size_t id = 0; id < net.remotes.size(); ++id)
 	{
 		if (id == net.playerId)
 			continue;
 
-		// 원격 플레이어 마다 보간된 상태를 구함
 		Character* remote = net.remotes[id];
-
 		if (remote == nullptr)
 			continue;
 
 		PlayerState state{};
-
-		if (!net.remoteStates[id].Sample(renderTick, state))
+		if (!net.remoteStates[id].Step(state))
 			continue;
 
-		// 계산한 상태를 캐릭터에 적용
+		// 한 스텝 보간한 상태를 원격 캐릭터에 적용
 		remote->ApplyRemoteState(
 			glm::vec3(state.x, state.y, state.z),
 			state.yaw,
 			state.pitch,
 			state.block_kind,
-			state.flags
+			state.flags,
+			state.swing_seq
 		);
 	}
 }
@@ -1045,6 +1002,7 @@ void QueueMove(const Character* player)
 	// 이동 패킷의 block_kind에는 손에 든 슬롯 번호(0~8)가 들어간다.
 	s.block_kind = static_cast<uint8_t>(player->block_kind);
 	s.flags = static_cast<uint8_t>(mode);
+	s.swing_seq = player->GetSwingSeq();
 
 	// 제자리에 있어도 시선·슬롯·이동 모드가 바뀌면 서버에 알려야 한다.
 	// 그래서 위치만 비교하지 않고 패킷에 들어가는 모든 필드를 비교한다.
@@ -1052,7 +1010,8 @@ void QueueMove(const Character* player)
 	if (net.hasQueuedMove &&
 		s.x == prev.x && s.y == prev.y && s.z == prev.z &&
 		s.yaw == prev.yaw && s.pitch == prev.pitch &&
-		s.block_kind == prev.block_kind && s.flags == prev.flags)
+		s.block_kind == prev.block_kind && s.flags == prev.flags &&
+		s.swing_seq == prev.swing_seq)
 	{
 		return;
 	}

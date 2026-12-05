@@ -142,6 +142,19 @@ Title title;
 Pause pause;
 Multi multi;
 
+// 일시정지 메뉴 진입 시 입력 초기화와 커서 표시
+static void OpenPauseMenu()
+{
+	pause.go_to_pause = true;
+	pause.escape = true;
+	pause.select_pause_menu = 0;
+	left_button = false;
+	right_button = false;
+	if (player != nullptr)
+		player->ClearInput();
+	glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
+}
+
 void UpdateMenu()
 {
 	// 타이틀 -> 멀티 화면
@@ -530,8 +543,6 @@ void Display()
 
 	else if (title.game_start == false) title.render_title();		// 타이틀
 
-	else if (pause.go_to_pause) pause.render_pause();				// 게임 중 일시정지
-
 	else if (world != nullptr && player != nullptr)					// 게임 중
 	{
 		// 1. 월드
@@ -556,6 +567,15 @@ void Display()
 
 		// 4. 화면 UI
 		renderer.RenderUI(&gui, player);
+
+		// 5. 일시정지 화면
+		if (pause.go_to_pause)
+		{
+			glDisable(GL_DEPTH_TEST);
+			glDisable(GL_CULL_FACE);
+			pause.render_pause();
+			renderer.SetupGL();
+		}
 	}
 
 	glutSwapBuffers();
@@ -598,15 +618,7 @@ void Keyboard(unsigned char key, int x, int y)
 	{
 		if (key == 27) // ESCAPE
 		{
-			pause.go_to_pause = true;
-			pause.escape = true;
-			left_button = false;
-			right_button = false;
-			player->ClearInput();
-
-			glDisable(GL_DEPTH_TEST);
-			glDisable(GL_CULL_FACE);
-			glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
+			OpenPauseMenu();
 		}
 		else
 		{
@@ -670,36 +682,42 @@ void IdleFunction()
         return;
     }
 
+    // 게임 중 창 포커스를 잃으면 자동으로 일시정지 메뉴 열기
+    if (title.game_start && !pause.go_to_pause && !IsGameWindowFocused())
+        OpenPauseMenu();
+
     // 싱글은 일시정지 시 멈추고, 멀티는 일시정지 중에도 물리 및 원격 갱신 유지
     const bool simulating = title.game_start && (!pause.go_to_pause || multiplayerPlaying);
-    const bool acceptInput = title.game_start && !pause.go_to_pause && IsGameWindowFocused();
+    const bool acceptInput = title.game_start && !pause.go_to_pause;
     static bool wasAcceptingInput = false;
+    static int ignoreMouseSteps = 0;
 
     if (simulating && wasPlaying) {
         const int midX = screenWidth / 2;
         const int midY = screenHeight / 2;
 
         if (!acceptInput) {
-            if (wasAcceptingInput) {
-                left_button = false;
-                right_button = false;
-                player->ClearInput();
-            }
             wasAcceptingInput = false;
         }
         else if (!wasAcceptingInput) {
-            // 입력 재개 직후 시점 튐 방지를 위해 커서만 중앙 정렬
+            // 입력 재개 직후 비동기 워프 전 마우스 이벤트로 인한 시점 튐 방지
             glutWarpPointer(midX, midY);
             nowX = midX;
             nowY = midY;
             wasAcceptingInput = true;
+            ignoreMouseSteps = 3;
         }
 
         const int steps = SimulationSteps(elapsed, accumulator);
         if (steps > 0) {
             if (acceptInput) {
-                // Mouse displacement is already accumulated: consume it only once.
-                player->camera.ProcessMouseMovement(nowX - midX, midY - nowY);
+                if (ignoreMouseSteps > 0) {
+                    --ignoreMouseSteps;
+                }
+                else {
+                    // Mouse displacement is already accumulated: consume it only once.
+                    player->camera.ProcessMouseMovement(nowX - midX, midY - nowY);
+                }
                 glutWarpPointer(midX, midY);
                 nowX = midX;
                 nowY = midY;
@@ -762,6 +780,7 @@ void IdleFunction()
             nowX = screenWidth / 2;
             nowY = screenHeight / 2;
             glutWarpPointer(nowX, nowY);
+            ignoreMouseSteps = 3;
         }
     }
     wasPlaying = simulating;

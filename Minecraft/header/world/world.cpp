@@ -185,21 +185,48 @@ int World::GetTerrainHeight(int x, int z)
 	return static_cast<int>(ChunkHeight / 4 + noise * 80);
 }
 
+// 스폰 열의 높이 y에 캐릭터(키 2칸)가 설 수 있는지 검사
+static bool CanStandAt(const Chunk* chunk, int x, int y, int z)
+{
+	if (y < 1 || y > ChunkHeight)
+		return false;
+	if (chunk->blocks[x][y - 1][z] == BlockType::AIR)
+		return false;
+	if (y < ChunkHeight && chunk->blocks[x][y][z] != BlockType::AIR)
+		return false;
+	if (y + 1 < ChunkHeight && chunk->blocks[x][y + 1][z] != BlockType::AIR)
+		return false;
+	return true;
+}
+
 glm::vec3 World::GetStartPos()
 {
 	const int spawnX = ChunkWidth / 2;
 	const int spawnZ = ChunkWidth / 2;
 	Chunk* startChunk = chunks.find({ 0, 0 })->second;
 
-	// 스폰 열에서 가장 높은 블록 바로 위 높이를 구하고, 전부 공기면 기본 지형 위 사용
-	float startHeight = static_cast<float>(startChunk->terrainHeight[spawnX][spawnZ]) + 1.0f;
-	for (int y = ChunkHeight - 1; y >= 0; --y) {
-		if (startChunk->blocks[spawnX][y][spawnZ] != BlockType::AIR) {
-			startHeight = static_cast<float>(y) + 1.0f;
-			break;
+	int baseY = startChunk->terrainHeight[spawnX][spawnZ] + 1;
+	if (baseY < 1)
+		baseY = 1;
+	if (baseY > ChunkHeight)
+		baseY = ChunkHeight;
+
+	// 원래 지형 바닥이 파여 있으면 아래에서 먼저 설 수 있는 바닥 탐색
+	if (startChunk->blocks[spawnX][baseY - 1][spawnZ] == BlockType::AIR) {
+		for (int y = baseY - 1; y >= 1; --y) {
+			if (CanStandAt(startChunk, spawnX, y, spawnZ))
+				return glm::vec3(static_cast<float>(spawnX) + 0.5f, static_cast<float>(y), static_cast<float>(spawnZ) + 0.5f);
 		}
 	}
-	return glm::vec3(static_cast<float>(spawnX) + 0.5f, startHeight, static_cast<float>(spawnZ) + 0.5f);
+
+	// 원래 지형 높이부터 위로 올라가며 가장 먼저 설 수 있는 공간 탐색
+	for (int y = baseY; y <= ChunkHeight; ++y) {
+		if (CanStandAt(startChunk, spawnX, y, spawnZ))
+			return glm::vec3(static_cast<float>(spawnX) + 0.5f, static_cast<float>(y), static_cast<float>(spawnZ) + 0.5f);
+	}
+
+	// 설 수 있는 바닥이 없으면 기본 지형 높이 반환
+	return glm::vec3(static_cast<float>(spawnX) + 0.5f, static_cast<float>(baseY), static_cast<float>(spawnZ) + 0.5f);
 }
 
 void World::Init()

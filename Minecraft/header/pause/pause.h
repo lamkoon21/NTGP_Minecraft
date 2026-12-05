@@ -300,9 +300,13 @@ public:
 	{
 		pauseShader.use();
 
+		// 배경만 반투명으로 덮고 버튼과 글자는 불투명 유지
+		glEnable(GL_BLEND);
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		UseTexture_pause("pause_background");
 		glBindVertexArray(VAO_pause_background);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
+		glDisable(GL_BLEND);
 
 
 		UseTexture_pause("pause_button");

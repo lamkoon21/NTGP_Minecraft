@@ -3,6 +3,7 @@
 #include "../transform/tranform.h"
 #include "../world/world.h"
 #include "../chunk/chunk.h"
+#include <cmath>
 
 
 float Character::GetCurrentHeight() const
@@ -26,6 +27,50 @@ bool Character::CanStandUp() const
                 if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) == 2)
                     return false;
     return true;
+}
+
+void Character::UpdateMotion(float dx, float dz)
+{
+    const float horizDist = std::sqrt(dx * dx + dz * dz);
+    if (!motion_initialized || horizDist > 1.0f) {
+        limb_swing_amount = 0.0f;
+        BodyYaw = HeadYaw;
+        motion_initialized = true;
+        return;
+    }
+
+    const float targetAmount = glm::min(horizDist * 12.0f, 1.0f);
+    limb_swing_amount += (targetAmount - limb_swing_amount) * 0.16f;
+    if (limb_swing_amount < 0.001f)
+        limb_swing_amount = 0.0f;
+
+    limb_swing += limb_swing_amount * 0.222f;
+    if (limb_swing >= glm::two_pi<float>())
+        limb_swing -= glm::two_pi<float>();
+
+    float targetYaw = BodyYaw;
+    if (hand_swing_ticks > 0)
+        targetYaw = HeadYaw;
+    else if (horizDist > 0.01f) {
+        const float moveYaw = glm::degrees(std::atan2(-dz, dx));
+        const float yawDiff = std::remainder(HeadYaw - moveYaw, 360.0f);
+        if (std::abs(yawDiff) > 95.0f)
+            targetYaw = moveYaw + 180.0f;
+        else
+            targetYaw = moveYaw;
+    }
+
+    BodyYaw += std::remainder(targetYaw - BodyYaw, 360.0f) * 0.11f;
+    float headBodyDiff = std::remainder(HeadYaw - BodyYaw, 360.0f);
+    if (headBodyDiff > 75.0f)
+        headBodyDiff = 75.0f;
+    else if (headBodyDiff < -75.0f)
+        headBodyDiff = -75.0f;
+    BodyYaw = HeadYaw - headBodyDiff;
+    // 머리와의 각도 차이가 50도를 넘으면 몸통을 시선 쪽으로 되당김
+    if (std::abs(headBodyDiff) > 50.0f)
+        BodyYaw += headBodyDiff * 0.08f;
+    BodyYaw = std::remainder(BodyYaw, 360.0f);
 }
 
 void Character::PosUpdate()
@@ -141,6 +186,13 @@ void Character::RenderCollideBox(Shader* shader)
     glEnd();
 }
 
+// 팔 휘두르기 모션 시작 및 동기화 번호 증가
+void Character::StartHandSwing()
+{
+    hand_swing_ticks = HAND_SWING_TICKS;
+    ++swing_seq;
+}
+
 float Character::GetSwingProgress() const
 {
     return hand_swing_ticks > 0 ? 1.0f - float(hand_swing_ticks) / HAND_SWING_TICKS : 0.0f;
@@ -153,7 +205,8 @@ glm::mat4 Character::GetRightArmTransform() const
     // Lead outward while lifting, cross inward on the return stroke.
     const float sweep = glm::sin(2.0f * glm::pi<float>() * glm::sqrt(t));
     const float sideways = sweep * (sweep >= 0.0f ? 30.0f : 20.0f);
-    const float resting = (blocks[block_kind] == BlockType::AIR ? -shake_deg : 18.0f - shake_deg * 0.5f)
+    const float armDeg = std::sin(limb_swing) * limb_swing_amount * 57.0f;
+    const float resting = (blocks[block_kind] == BlockType::AIR ? -armDeg : 18.0f - armDeg * 0.5f)
         - (IsCrouching() ? CROUCH_ARM_DEG : 0.0f);
     // Yaw remains independent of aim pitch; only the arm elevation follows aim.
     const float elevation = resting * (1.0f - stroke) + (90.0f + HeadPitch) * stroke;
@@ -215,13 +268,15 @@ void Character::Render(Shader* shader)
     glBindVertexArray(VAO_head);
     glDrawArrays(GL_TRIANGLES, 0, HeadObj);
 
+    const float armDeg = std::sin(limb_swing) * limb_swing_amount * 57.0f;
+    const float legDeg = std::sin(limb_swing) * limb_swing_amount * 80.0f;
     const float crouch = IsCrouching() ? 1.0f : 0.0f;
     SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(-CROUCH_BODY_DEG * crouch)), BodyPos, shader);
     glBindVertexArray(VAO_body);
     glDrawArrays(GL_TRIANGLES, 0, BodyObj);
 
     {
-        SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(shake_deg - CROUCH_ARM_DEG * crouch)), LeftArmPos, shader);
+        SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(armDeg - CROUCH_ARM_DEG * crouch)), LeftArmPos, shader);
         glBindVertexArray(VAO_left_arm);
         glDrawArrays(GL_TRIANGLES, 0, LeftArmObj);
 
@@ -229,11 +284,11 @@ void Character::Render(Shader* shader)
         glBindVertexArray(VAO_right_arm);
         glDrawArrays(GL_TRIANGLES, 0, RightArmObj);
     }
-    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), -glm::radians(shake_deg)), LeftLegPos, shader);
+    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), -glm::radians(legDeg)), LeftLegPos, shader);
     glBindVertexArray(VAO_left_leg);
     glDrawArrays(GL_TRIANGLES, 0, LeftLegObj);
 
-    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(shake_deg)), RightLegPos, shader);
+    SRT(glm::vec3(1.0f), glm::vec3(0.0f, glm::radians(BodyYaw), glm::radians(legDeg)), RightLegPos, shader);
     glBindVertexArray(VAO_right_leg);
     glDrawArrays(GL_TRIANGLES, 0, RightLegObj);
 
@@ -420,7 +475,7 @@ void Character::MouseInput(bool left_state, bool right_state)
 {
     // 좌클릭 쿨다운이 끝난 상태에서만 클릭 즉시 스윙 시작
     if (left_state && !mouse_left_state && del_block_time <= 0.0f)
-        hand_swing_ticks = HAND_SWING_TICKS;
+        StartHandSwing();
 
     mouse_left_state = left_state;
     mouse_right_state = right_state;
@@ -463,35 +518,11 @@ void Character::Update()
         --hand_swing_ticks;
     // Holding left click repeats complete swings regardless of raycast results.
     if (mouse_left_state && hand_swing_ticks == 0)
-        hand_swing_ticks = HAND_SWING_TICKS;
+        StartHandSwing();
 
     // set angle
     HeadPitch = camera.Pitch;
     HeadYaw = -camera.Yaw;
-    BodyYaw = HeadYaw;
-
-    // set shake_deg
-    if (dir_front == 0 && dir_left == 0) {
-        shake_deg /= 1.1f;
-        if (glm::abs(shake_deg) < 0.1f)
-            shake_deg = 0.0f;
-    }
-    else {
-        if (shake_state) {
-            shake_deg += ADD_SHAKE_DEG[move_state];
-            if (shake_deg > MAX_SHAKE_DEG[move_state]) {
-                shake_deg = MAX_SHAKE_DEG[move_state];
-                shake_state = false;
-            }
-        }
-        else {
-            shake_deg -= ADD_SHAKE_DEG[move_state];
-            if (shake_deg < -MAX_SHAKE_DEG[move_state]) {
-                shake_deg = -MAX_SHAKE_DEG[move_state];
-                shake_state = true;
-            }
-        }
-    }
 
     // set Pos
     float speed = 0.0f;
@@ -505,6 +536,7 @@ void Character::Update()
 
     const float targetSpeedX = (static_cast<float>(dir_front) * glm::cos(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::sin(glm::radians(HeadYaw))) * speed;
     const float targetSpeedZ = (static_cast<float>(dir_front) * -glm::sin(glm::radians(HeadYaw)) + static_cast<float>(dir_left) * -glm::cos(glm::radians(HeadYaw))) * speed;
+    const glm::vec3 prevPos = Position;
     if (god_mode) {
         speedX = targetSpeedX;
         speedZ = targetSpeedZ;
@@ -524,7 +556,6 @@ void Character::Update()
     if (jump_cooldown > 0)
         --jump_cooldown;
 
-    const glm::vec3 prevPos = Position;
     if (!god_mode)
         PhysicsUpdate();
     else
@@ -556,6 +587,8 @@ void Character::Update()
         jump_cooldown = 0;
         walk_bob = 0.0f;
     }
+
+    UpdateMotion(Position.x - prevPos.x, Position.z - prevPos.z);
 
     const float targetCrouch = IsCrouching() ? 1.0f : 0.0f;
     crouch_amount += (targetCrouch - crouch_amount) * 0.25f;
@@ -819,13 +852,14 @@ void Character::BlockUpdate()
             const int worldX = chunkPos.first * ChunkWidth + blockPos.first;
             const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
 
+            // 스윙 번호를 먼저 갱신해 이동 패킷과 함께 전송
+            StartHandSwing();
             // 서버 거리 검사에 사용할 최신 이동 정보 먼저 등록
             QueueMove(this);
             // 멀티는 선반영 및 요청 등록, 싱글은 즉시 파괴
             if (!QueueBlockChange(world, worldX, by, worldZ, static_cast<uint8_t>(BlockType::AIR)))
                 world->SetBlock(worldX, by, worldZ, BlockType::AIR);
             del_block_time = 15.0f;
-            hand_swing_ticks = HAND_SWING_TICKS;
         }
     }
 
@@ -843,6 +877,17 @@ void Character::BlockUpdate()
                 blockMin.z < playerMax.z && blockMax.z > playerMin.z;
             if (overlapsPlayer || blockMin.y < 0.0f || blockMin.y >= ChunkHeight)
                 return;
+            // 설치 위치가 원격 플레이어 충돌 박스와 겹치는지 검사
+            for (const Character* remote : Remotes()) {
+                if (remote == nullptr || remote == this)
+                    continue;
+                const glm::vec3 remoteMin = remote->Position - glm::vec3(remote->box_interval, 0.0f, remote->box_interval);
+                const glm::vec3 remoteMax = remote->Position + glm::vec3(remote->box_interval, remote->GetCurrentHeight(), remote->box_interval);
+                if (blockMin.x < remoteMax.x && blockMax.x > remoteMin.x &&
+                    blockMin.y < remoteMax.y && blockMax.y > remoteMin.y &&
+                    blockMin.z < remoteMax.z && blockMax.z > remoteMin.z)
+                    return;
+            }
             const glm::vec3 blockCenter = blockMin + glm::vec3(0.5f);
             std::pair<int, int> chunkPos = world->GetChunkPosFromWorldPos(blockCenter);
             // find chunk
@@ -856,6 +901,8 @@ void Character::BlockUpdate()
                 const int worldZ = chunkPos.second * ChunkWidth + blockPos.second;
                 const BlockType type = blocks[block_kind];
 
+                // 스윙 번호를 먼저 갱신해 이동 패킷과 함께 전송
+                StartHandSwing();
                 // 서버 거리 검사에 사용할 최신 이동 정보 먼저 등록
                 QueueMove(this);
                 // 멀티는 선반영 및 요청 등록, 싱글은 즉시 설치
@@ -863,7 +910,6 @@ void Character::BlockUpdate()
                     world->SetBlock(worldX, by, worldZ, type);
 
                 add_block_time = 15.0f;
-                hand_swing_ticks = HAND_SWING_TICKS;
             }
         }
     }
@@ -914,16 +960,30 @@ glm::mat4 Character::GetViewMatrix()
 }
 
 void Character::ApplyRemoteState(const glm::vec3& pos,
-    float yaw, float pitch, int block, int flags)
+    float yaw, float pitch, int block, int flags, uint8_t remoteSwingSeq)
 {
-    // 위치를 덮어쓰기 전에 이동 여부를 확인한다.
+    // 원격 팔 휘두르기 진행 감소 및 새 스윙 번호 반영
+    if (hand_swing_ticks > 0)
+        --hand_swing_ticks;
+
+    if (!has_remote_swing_seq) {
+        swing_seq = remoteSwingSeq;
+        has_remote_swing_seq = true;
+    }
+    else {
+        const uint8_t diff = static_cast<uint8_t>(remoteSwingSeq - swing_seq);
+        if (diff > 0 && diff < 128) {
+            swing_seq = remoteSwingSeq;
+            hand_swing_ticks = HAND_SWING_TICKS;
+        }
+    }
+
+    // 위치 덮어쓰기 전 수평 이동량 계산
     const glm::vec3 delta = pos - Position;
-    const bool moved = glm::dot(delta, delta) > 0.000001f;
 
     Position = pos;
 
     // 0=걷기, 1=달리기, 2=웅크리기
-    // 배열 인덱스로 사용하므로 범위를 검사한다.
     move_state = (flags >= 0 && flags <= 2) ? flags : 0;
 
     // 패킷의 yaw는 카메라 기준, 모델의 yaw는 반대 부호다.
@@ -931,7 +991,6 @@ void Character::ApplyRemoteState(const glm::vec3& pos,
     camera.Pitch = pitch;
     HeadYaw = -yaw;
     HeadPitch = pitch;
-    BodyYaw = HeadYaw;
 
     // block은 BlockType이 아닌 슬롯 번호다.
     if (block >= 0 && block < 9 &&
@@ -941,39 +1000,7 @@ void Character::ApplyRemoteState(const glm::vec3& pos,
         SetBlockVertices();
     }
 
-    // 이동 모드가 바뀌면 기존 흔들림을 새 범위 안으로 제한한다.
-    const float maxShake = MAX_SHAKE_DEG[move_state];
-    const float addShake = ADD_SHAKE_DEG[move_state];
-
-    shake_deg = glm::clamp(shake_deg, -maxShake, maxShake);
-
-    if (moved)
-    {
-        if (shake_state)
-        {
-            shake_deg += addShake;
-            if (shake_deg >= maxShake)
-            {
-                shake_deg = maxShake;
-                shake_state = false;
-            }
-        }
-        else
-        {
-            shake_deg -= addShake;
-            if (shake_deg <= -maxShake)
-            {
-                shake_deg = -maxShake;
-                shake_state = true;
-            }
-        }
-    }
-    else
-    {
-        shake_deg /= 1.1f;
-        if (glm::abs(shake_deg) < 0.1f)
-            shake_deg = 0.0f;
-    }
+    UpdateMotion(delta.x, delta.z);
 
     // 변경된 위치와 각도로 신체 위치를 다시 계산한다.
     PosUpdate();
