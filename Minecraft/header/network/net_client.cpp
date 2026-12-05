@@ -46,8 +46,8 @@ typedef struct NetClient
 	SOCKET sock = INVALID_SOCKET;
 	HANDLE recvThread = NULL;
 	// 서버의 플레이어 ID별 원격 캐릭터와 보간 상태
-	std::vector<Character*> remotes{ MAX_PLAYERS, nullptr };	// 내 캐릭터를 제외한 원격 플레이어 목록
-	RemotePlayer remoteStates[MAX_PLAYERS];	// 원격 플레이어의 스냅샷 보간 버퍼
+	std::vector<Character*> remotes;		// 내 캐릭터를 제외한 원격 플레이어 목록
+	std::vector<RemotePlayer> remoteStates;	// 원격 플레이어의 스냅샷 보간 버퍼
 	uint32_t initialPacketsApplied = 0;	// 게임에 적용을 마친 초기 패킷 수
 	uint32_t lastSnapshotTick = 0;		// 보간 시간의 기준이 되는 서버 틱
 	ULONGLONG lastSnapshotTime = 0;		// 최신 스냅샷 처리 시각 (ms)
@@ -58,7 +58,7 @@ typedef struct NetClient
 	CRITICAL_SECTION queueCS;			// 수신 스레드와 게임 갱신의 큐 동시 접근 방지
 	bool queueCSInitialized = false;	// 연결 해제 시 임계 영역 정리 여부 확인
 	std::atomic<bool> disconnected{};	// 게임 갱신에서 서버 연결 끊김 확인
-	uint8_t playerId = MAX_PLAYERS;		// 원격 플레이어 처리에서 내 ID 구분
+	uint8_t playerId = INVALID_PLAYER_ID;	// 원격 플레이어 처리에서 내 ID 구분
 	HANDLE quitEvent = NULL;				// 종료 요청 (수동 리셋)
 	HANDLE sendEvent = NULL;				// 송신 알림 (자동 리셋)
 	CRITICAL_SECTION sendCS;
@@ -368,7 +368,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		// 입장 승인 정보와 플레이어 ID, 틱 속도 검사
 		SC_JOIN_OK_PACKET packet{};
 		memcpy(&packet, buffer, sizeof(packet));
-		if (packet.id >= MAX_PLAYERS || packet.tick_rate == 0) {
+		if (packet.id == INVALID_PLAYER_ID || packet.tick_rate == 0) {
 			error = "Invalid join response";
 			break;
 		}
@@ -453,7 +453,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		if (sock != INVALID_SOCKET)
 			closesocket(sock);
 		client->sock = INVALID_SOCKET;
-		client->playerId = MAX_PLAYERS;
+		client->playerId = INVALID_PLAYER_ID;
 		if (client->sendEvent != NULL) {
 			CloseHandle(client->sendEvent);
 			client->sendEvent = NULL;
@@ -667,7 +667,7 @@ bool ProcessPackets(World* world)
 			}
 			SC_ADD_PLAYER_PACKET packet{};
 			memcpy(&packet, received.data, sizeof(packet));
-			if (packet.id >= MAX_PLAYERS || packet.has_moved > 1) {
+			if (packet.id == INVALID_PLAYER_ID || packet.has_moved > 1) {
 				packetError = true;
 				break;
 			}
@@ -681,6 +681,11 @@ bool ProcessPackets(World* world)
 				break;
 			}
 
+			// 들어온 ID를 수용할 수 있도록 원격 캐릭터와 보간 벡터 확장
+			if (packet.id >= net.remotes.size()) {
+				net.remotes.resize(packet.id + 1, nullptr);
+				net.remoteStates.resize(packet.id + 1);
+			}
 			// 해당 ID에 아직 없는 원격 캐릭터 생성
 			if (net.remotes[packet.id] == nullptr) {
 				net.remotes[packet.id] = new Character(world);
@@ -702,11 +707,11 @@ bool ProcessPackets(World* world)
 			}
 			SC_REMOVE_PLAYER_PACKET packet{};
 			memcpy(&packet, received.data, sizeof(packet));
-			if (packet.id >= MAX_PLAYERS) {
+			if (packet.id == INVALID_PLAYER_ID) {
 				packetError = true;
 				break;
 			}
-			if (packet.id == net.playerId)
+			if (packet.id == net.playerId || packet.id >= net.remotes.size())
 				break;
 
 			// 퇴장한 캐릭터와 해당 ID의 보간 기록 삭제
@@ -722,7 +727,7 @@ bool ProcessPackets(World* world)
 			}
 			SC_SNAPSHOT_PACKET packet{};
 			memcpy(&packet, received.data, header.size);
-			if (packet.count > MAX_PLAYERS - 1 ||
+			if (packet.count > MAX_SNAPSHOT_PLAYERS ||
 				header.size != SNAPSHOT_BASE_SIZE + packet.count * sizeof(SnapshotEntry)) {
 				packetError = true;
 				break;
@@ -730,7 +735,7 @@ bool ProcessPackets(World* world)
 			// 보간 버퍼에 저장하기 전 모든 플레이어 상태 검사
 			for (int i = 0; i < packet.count; ++i) {
 				const SnapshotEntry& entry = packet.players[i];
-				if (entry.id >= MAX_PLAYERS || !isValidState(entry.state)) {
+				if (entry.id == INVALID_PLAYER_ID || !isValidState(entry.state)) {
 					packetError = true;
 					break;
 				}
@@ -740,7 +745,7 @@ bool ProcessPackets(World* world)
 			// ID별 보간 버퍼에 서버 틱과 플레이어 상태 저장
 			for (int i = 0; i < packet.count; ++i) {
 				const SnapshotEntry& entry = packet.players[i];
-				if (entry.id != net.playerId && net.remotes[entry.id] != nullptr)
+				if (entry.id != net.playerId && entry.id < net.remotes.size() && net.remotes[entry.id] != nullptr)
 					net.remoteStates[entry.id].Push(packet.tick, entry.state);
 			}
 			// 최신 스냅샷의 틱과 시각으로 보간 시간 기준 갱신
@@ -889,12 +894,11 @@ bool FinishDisconnect()
 	net.pendingBlockRequests.clear();
 	net.blockSyncStates.clear();
 	net.nextBlockSeq = 1;
-	for (int i = 0; i < MAX_PLAYERS; ++i) {
-		delete net.remotes[i];
-		net.remotes[i] = nullptr;
-		net.remoteStates[i] = RemotePlayer{};
-	}
-	net.playerId = MAX_PLAYERS;
+	for (Character* remote : net.remotes)
+		delete remote;
+	net.remotes.clear();
+	net.remoteStates.clear();
+	net.playerId = INVALID_PLAYER_ID;
 	net.initialPacketsApplied = 0;
 	net.lastSnapshotTick = 0;
 	net.lastSnapshotTime = 0;
@@ -939,7 +943,7 @@ void UpdateRemotes()
 	const double renderTick = estimatedServerTick - 2.0;
 
 
-	for (int id = 0; id < MAX_PLAYERS; ++id)
+	for (std::size_t id = 0; id < net.remotes.size(); ++id)
 	{
 		if (id == net.playerId)
 			continue;

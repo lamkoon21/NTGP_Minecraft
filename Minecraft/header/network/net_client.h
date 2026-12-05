@@ -12,7 +12,7 @@ class World;
 struct JoinResult
 {
 	bool success = false;
-	uint8_t playerId = MAX_PLAYERS;
+	uint8_t playerId = INVALID_PLAYER_ID;
 	int32_t seed = 0;
 	uint8_t tickRate = 0;
 	uint32_t initialPacketCount = 0;
