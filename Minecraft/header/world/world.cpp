@@ -14,7 +14,6 @@ World::World(int seed)
 
 World::~World()
 {
-	// 실제 청크를 소유하는 chunks에서만 삭제한다.
 	for (const auto& entry : chunks)
 	{
 		delete entry.second;
@@ -38,7 +37,6 @@ void World::CreateNewChunk(int x, int z)
 {
 	const std::pair<int, int> chunkPos{ x, z };
 
-	// 이미 만들어진 청크는 다시 생성하지 않는다.
 	if (chunks.find(chunkPos) != chunks.end())
 		return;
 
@@ -46,7 +44,7 @@ void World::CreateNewChunk(int x, int z)
 	newChunk->SetTerrainHeight();
 	newChunk->PopulateVoxelMap();
 
-	// 기본 지형 생성 후, 서버에서 받은 변경을 덮어쓴다.
+	// 기본 지형 생성 후 대기 중인 서버 블록 변경 반영
 	auto pending = pendingBlocks.find(chunkPos);
 	if (pending != pendingBlocks.end())
 	{
@@ -62,13 +60,11 @@ void World::CreateNewChunk(int x, int z)
 		pendingBlocks.erase(pending);
 	}
 
-	// 이웃 청크가 새 청크의 blocks를 조회할 수 있게 먼저 등록한다.
+	// 이웃 청크 경계 조회를 위해 메시 생성 전에 등록
 	chunks.emplace(chunkPos, newChunk);
 
-	// 변경된 blocks를 기준으로 메시를 만든다.
 	newChunk->ChangeMeshData();
 
-	// 새 청크 생성으로 달라진 이웃 청크의 경계면도 갱신한다.
 	auto refreshNeighbor = [this](int cx, int cz)
 		{
 			auto neighbor = chunks.find({ cx, cz });
@@ -262,11 +258,21 @@ int World::WorldPosIsSolid(glm::vec3 pos)
 	}
 }
 
+bool World::IsChunkActive(glm::vec3 pos)
+{
+	const std::pair<int, int> chunkPos = GetChunkPosFromWorldPos(pos);
+	for (const Chunk* chunk : activeChunks)
+	{
+		if (chunk->x == chunkPos.first && chunk->z == chunkPos.second)
+			return true;
+	}
+	return false;
+}
+
 void World::SetBlock(int x, int y, int z, BlockType type, bool updateMesh)
 {
-	// 청크 -19~19, 월드 좌표 -304~319, 높이 0~127
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
-	const int maxCoord = WORLD_MAX * ChunkWidth; // 상한은 포함하지 않음
+	const int maxCoord = WORLD_MAX * ChunkWidth;
 
 	if (x < minCoord || x >= maxCoord ||
 		z < minCoord || z >= maxCoord ||
@@ -275,11 +281,9 @@ void World::SetBlock(int x, int y, int z, BlockType type, bool updateMesh)
 		return;
 	}
 
-	// 현재 BlockType은 AIR부터 BRICK까지 연속된 값이다.
 	if (type < BlockType::AIR || type > BlockType::BRICK)
 		return;
 
-	// 음수 좌표도 청크 내부 좌표가 0~15가 되도록 계산한다.
 	const int localX = (x % ChunkWidth + ChunkWidth) % ChunkWidth;
 	const int localZ = (z % ChunkWidth + ChunkWidth) % ChunkWidth;
 	const int chunkX = (x - localX) / ChunkWidth;
@@ -290,21 +294,18 @@ void World::SetBlock(int x, int y, int z, BlockType type, bool updateMesh)
 
 	if (it == chunks.end())
 	{
-		// 같은 칸이 여러 번 변경되면 마지막 값만 보관한다.
 		pendingBlocks[chunkPos][std::make_tuple(localX, y, localZ)] = type;
 		return;
 	}
 
 	Chunk* chunk = it->second;
 
-	// 이미 같은 블록이면 메시를 다시 만들지 않는다.
 	if (chunk->blocks[localX][y][localZ] == type)
 		return;
 
 	chunk->blocks[localX][y][localZ] = type;
 	changedChunks.insert(chunk);
 
-	// 경계 블록 변경으로 메시 갱신이 필요한 이웃 청크 등록
 	auto markNeighbor = [this](int cx, int cz)
 		{
 			auto neighbor = chunks.find({ cx, cz });

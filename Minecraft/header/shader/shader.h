@@ -28,7 +28,6 @@ public:
         std::string fragmentCode;
         std::ifstream vShaderFile;
         std::ifstream fShaderFile;
-        // Resolve assets beside the executable, independent of the launch directory.
         wchar_t executable[32768];
         const DWORD length = GetModuleFileNameW(nullptr, executable, 32768);
         if (length == 0 || length >= 32768)
@@ -60,7 +59,7 @@ public:
             std::cerr << "ERROR::SHADER::FILE_NOT_SUCCESFULLY_READ: " << e.what() << '\n';
             std::wcerr << L"Vertex: " << vertexFile.native()
                 << L"\nFragment: " << fragmentFile.native() << std::endl;
-            return; // Never compile empty source after a file read failure.
+            return;
         }
         const char* vShaderCode = vertexCode.c_str();
         const char* fShaderCode = fragmentCode.c_str();

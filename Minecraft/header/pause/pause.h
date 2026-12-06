@@ -296,11 +296,11 @@ public:
 
 	}
 
-	void render_pause()
+	void render_pause(int vx, int vy, int vw, int vh)
 	{
 		pauseShader.use();
 
-		// 배경만 반투명으로 덮고 버튼과 글자는 불투명 유지
+		// 배경만 반투명으로 덮고 버튼과 글자는 중앙 16:9 영역에 표시
 		glEnable(GL_BLEND);
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		UseTexture_pause("pause_background");
@@ -308,7 +308,7 @@ public:
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 		glDisable(GL_BLEND);
 
-
+		glViewport(vx, vy, vw, vh);
 		UseTexture_pause("pause_button");
 		for (int i = 0; i < 6; ++i)
 		{

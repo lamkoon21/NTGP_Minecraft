@@ -202,13 +202,11 @@ glm::mat4 Character::GetRightArmTransform() const
 {
     const float t = GetSwingProgress();
     const float stroke = glm::sin(glm::pi<float>() * glm::sqrt(t));
-    // Lead outward while lifting, cross inward on the return stroke.
     const float sweep = glm::sin(2.0f * glm::pi<float>() * glm::sqrt(t));
     const float sideways = sweep * (sweep >= 0.0f ? 30.0f : 20.0f);
     const float armDeg = std::sin(limb_swing) * limb_swing_amount * 57.0f;
     const float resting = (blocks[block_kind] == BlockType::AIR ? -armDeg : 18.0f - armDeg * 0.5f)
         - (IsCrouching() ? CROUCH_ARM_DEG : 0.0f);
-    // Yaw remains independent of aim pitch; only the arm elevation follows aim.
     const float elevation = resting * (1.0f - stroke) + (90.0f + HeadPitch) * stroke;
     const float yaw = glm::radians(BodyYaw);
     const glm::vec3 right(glm::sin(yaw), 0.0f, glm::cos(yaw));
@@ -227,16 +225,12 @@ glm::mat4 Character::GetFirstPersonTransform(bool block) const
     const float bobPhase = walk_dist * glm::pi<float>();
     const float bobSin = glm::sin(bobPhase) * walk_bob;
     const float bobCos = glm::abs(glm::cos(bobPhase) * walk_bob);
-    // Camera-local coordinates: looking around cannot move the view model.
     glm::vec3 pos = block ? glm::vec3(0.70f, -0.77f, -1.05f) : glm::vec3(0.52f, -0.40f, -0.85f);
     pos += glm::vec3(bobSin * 0.55f, -bobCos * 0.45f, 0.0f);
     pos += glm::vec3(-0.50f * stroke, -0.30f * dip, -0.12f * stroke);
     glm::mat4 model = glm::translate(glm::mat4(1.0f), pos);
     model = glm::rotate(model, glm::radians(bobSin * 10.0f), glm::vec3(0, 0, 1));
     model = glm::rotate(model, glm::radians(glm::abs(glm::cos(bobPhase - 0.2f) * walk_bob) * 12.0f), glm::vec3(1, 0, 0));
-    // Camera-space attack only: turn the right hand inward from its resting pose.
-    // The quick inward stroke and slower recovery follow the reference footage.
-    // Positive roll brings the fingertips toward screen-left, not outward.
     model = glm::rotate(model, glm::radians(55.0f * stroke), glm::vec3(0, 1, 0));
     model = glm::rotate(model, glm::radians(35.0f * stroke), glm::vec3(0, 0, 1));
     model = glm::rotate(model, glm::radians(-35.0f * stroke), glm::vec3(1, 0, 0));
@@ -249,7 +243,6 @@ glm::mat4 Character::GetFirstPersonTransform(bool block) const
     model = glm::rotate(model, glm::radians(140.0f), glm::vec3(0, 0, 1));
     model = glm::rotate(model, glm::radians(50.0f), glm::vec3(1, 0, 0));
     model = glm::rotate(model, glm::radians(10.0f), glm::vec3(0, 1, 0));
-    // Preserve the tuned screen-space hand despite the smaller world mesh.
     model = glm::scale(model, glm::vec3(0.75f / 0.9f));
     return glm::translate(model, glm::vec3(0, 0.648f, 0.135f));
 }
@@ -339,7 +332,6 @@ void Character::RenderBlock(Shader* shader, bool firstPerson)
         model = GetFirstPersonTransform(true);
     }
     else {
-        // Constant grip in arm space, attached to the end of the hand.
         glm::mat4 grip = glm::rotate(glm::mat4(1), glm::radians(-18.0f), glm::vec3(0, 0, 1));
         grip = glm::rotate(grip, glm::radians(30.0f), glm::vec3(0, 1, 0));
         model = glm::translate(GetRightArmTransform(), glm::vec3(0.18f, -0.657f, 0)) * grip;
@@ -516,7 +508,6 @@ void Character::Update()
 {
     if (hand_swing_ticks > 0)
         --hand_swing_ticks;
-    // Holding left click repeats complete swings regardless of raycast results.
     if (mouse_left_state && hand_swing_ticks == 0)
         StartHandSwing();
 
@@ -721,7 +712,7 @@ void Character::PhysicsUpdate()
 
     const bool preventFall = (move_state == 2) && wasOnGround && hasFloorSupport(Position);
 
-    // Resolve one axis at a time, so a wall cannot be mistaken for the floor.
+    // 축별 분리 이동으로 벽과 바닥 충돌 구분
     auto moveAxis = [&](int axis, float distance) {
         const float maxStep = (axis != 1 && preventFall) ? 0.01f : 0.25f;
         const int steps = static_cast<int>(glm::ceil(glm::abs(distance) / maxStep));
@@ -739,7 +730,6 @@ void Character::PhysicsUpdate()
             for (int x = first.x; x <= last.x; ++x)
                 for (int y = first.y; y <= last.y; ++y)
                     for (int z = first.z; z <= last.z; ++z) {
-                        // Query the cell center to avoid ambiguous negative boundaries.
                         if (world->WorldPosIsSolid(glm::vec3(x + 0.5f, y + 0.5f, z + 0.5f)) != 2)
                             continue;
                         const int cell = (axis == 0) ? x : ((axis == 1) ? y : z);
@@ -869,8 +859,6 @@ void Character::BlockUpdate()
             const glm::vec3 blockMax = blockMin + glm::vec3(1.0f);
             const glm::vec3 playerMin = Position - glm::vec3(box_interval, 0.0f, box_interval);
             const glm::vec3 playerMax = Position + glm::vec3(box_interval, GetCurrentHeight(), box_interval);
-            // Use the same standing bounds as PhysicsUpdate. Touching a face
-            // is allowed; any volume overlap (including feet/head) is not.
             const bool overlapsPlayer =
                 blockMin.x < playerMax.x && blockMax.x > playerMin.x &&
                 blockMin.y < playerMax.y && blockMax.y > playerMin.y &&
@@ -933,8 +921,7 @@ glm::mat4 Character::GetViewMatrix()
     }
 
     if (camera_mode != 0) {
-        // Sweep a small camera box from the eyes to the desired position.
-        // Stop at the first obstruction so even a thin wall cannot be crossed.
+        // 3인칭 카메라가 벽을 통과하지 않도록 시선 경로 충돌 검사
         const glm::vec3 direction = glm::normalize(cameraPos - camera.Position);
         constexpr float radius = 0.10f;
         constexpr float step = 0.05f;
@@ -986,13 +973,12 @@ void Character::ApplyRemoteState(const glm::vec3& pos,
     // 0=걷기, 1=달리기, 2=웅크리기
     move_state = (flags >= 0 && flags <= 2) ? flags : 0;
 
-    // 패킷의 yaw는 카메라 기준, 모델의 yaw는 반대 부호다.
+    // 패킷 yaw는 카메라 기준, 모델 HeadYaw는 반대 부호
     camera.Yaw = yaw;
     camera.Pitch = pitch;
     HeadYaw = -yaw;
     HeadPitch = pitch;
 
-    // block은 BlockType이 아닌 슬롯 번호다.
     if (block >= 0 && block < 9 &&
         (block_kind != block || block_vertices.empty()))
     {
@@ -1001,7 +987,5 @@ void Character::ApplyRemoteState(const glm::vec3& pos,
     }
 
     UpdateMotion(delta.x, delta.z);
-
-    // 변경된 위치와 각도로 신체 위치를 다시 계산한다.
     PosUpdate();
 }

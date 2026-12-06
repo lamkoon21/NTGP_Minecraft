@@ -107,7 +107,6 @@ void Renderer::RenderCharacter(Character* character)
     if (localFirstPerson) {
         if (!character->god_mode) character->RenderUI(&lightingShader);
         if (screenWidth <= 0 || screenHeight <= 0) return;
-        // Dedicated view-model pass. Remote players always use the world model.
         glClear(GL_DEPTH_BUFFER_BIT);
         lightingShader.setMat4("view", glm::mat4(1.0f));
         lightingShader.setMat4("projection", glm::perspective(glm::radians(70.0f),

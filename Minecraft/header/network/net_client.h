@@ -1,7 +1,7 @@
 ﻿#pragma once
 
-#include <winsock2.h> // 윈속2 메인 헤더
-#include <ws2tcpip.h> // 윈속2 확장 헤더
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <cstdint>
 #include <vector>
 #include "../protocol/protocol.h"
@@ -24,29 +24,26 @@ struct JoinResult
 	const char* errorMessage = "";
 };
 
-// 원격 플레이어 목록 반환
 const std::vector<Character*>& Remotes();
 
-// 추가
-// 내 위치, 시선, 슬롯, 이동 모드가 바뀌었으면 이동 패킷을 송신 버퍼에 등록한다.
+// 마지막 등록 상태와 달라진 경우에만 이동 패킷 등록
 void QueueMove(const Character* player);
 
-// 한 칸의 블록 변경을 로컬 월드에 선반영하고 송신 버퍼에 요청 등록, 멀티플레이 처리 여부 반환
+// 블록 변경 선반영 및 요청 등록, 멀티플레이 처리 여부 반환
 bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType);
 
-// 메인 스레드에서 접속 작업을 시작하고, 시작 성공 여부를 반환
+// 접속 스레드 시작 및 시작 성공 여부 반환
 bool BeginConnect(const char* ipv4);
 
-// 완료된 접속 결과를 한 번만 전달하고 전달 여부를 반환
+// 완료된 접속 결과를 한 번만 전달하고 전달 여부 반환
 bool TakeJoinResult(JoinResult& outResult);
 
-// 수신 패킷을 게임 상태에 반영. 끊김 또는 패킷 오류 시 false 반환
+// 수신 패킷을 게임 상태에 반영하고 연결 유지 여부 반환
 bool ProcessPackets(World* world);
 
 // 로딩 완료 판단에 사용할 초기 패킷 적용 수 반환
 uint32_t InitialPacketsApplied();
 
-// 네트워크 스레드에 연결 종료 요청
 void RequestDisconnect();
 
 // 네트워크 스레드 종료 확인 후 연결 자원 정리 및 완료 여부 반환
@@ -56,5 +53,5 @@ DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
 DWORD WINAPI SendThread(LPVOID arg);
 
-// 메인 스레드의 고정 갱신에서 원격 캐릭터 상태를 적용한다.
+// 고정 갱신마다 원격 캐릭터 보간 상태 적용
 void UpdateRemotes();
