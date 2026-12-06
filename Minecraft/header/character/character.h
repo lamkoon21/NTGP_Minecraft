@@ -2,6 +2,7 @@
 #define MINECRAFT_CHARACTER_H
 
 
+#include <cstdint>
 #include "../shader/shader.h"
 #include "../camera/camera.h"
 #include "../objreader/objRead.h"
@@ -25,8 +26,6 @@ private:
     unsigned int VBO = 0;
 
     const float CHARACTER_SPEED[3] = { 0.072f, 0.094f, 0.03f };
-    const float MAX_SHAKE_DEG[3] = { 20.0f, 30.0f, 12.0f };
-    const float ADD_SHAKE_DEG[3] = { 2.0f, 2.8f, 1.0f };
     
 
     glm::vec3 HeadPos;
@@ -42,8 +41,9 @@ private:
     int dir_front = 0;
     int dir_left = 0;
 
-    float shake_deg = 0.0f;
-    bool shake_state = true;
+    float limb_swing = 0.0f;
+    float limb_swing_amount = 0.0f;
+    bool motion_initialized = false;
     float walk_dist = 0.0f;
     float walk_bob = 0.0f;
     float crouch_amount = 0.0f;
@@ -52,6 +52,9 @@ private:
     // Reference swing duration: about one third of a second at 60 Hz.
     static constexpr int HAND_SWING_TICKS = 15;
     int hand_swing_ticks = 0;
+    uint8_t swing_seq = 0;
+    bool has_remote_swing_seq = false;
+    void StartHandSwing();
     float GetSwingProgress() const;
     glm::mat4 GetFirstPersonTransform(bool block) const;
     glm::mat4 GetRightArmTransform() const;
@@ -76,6 +79,7 @@ private:
     bool IsCrouching() const { return !god_mode && move_state == 2; }
     float GetCurrentHeight() const;
     bool CanStandUp() const;
+    void UpdateMotion(float dx, float dz);
     void PosUpdate();
     void PhysicsUpdate();
     void BlockUpdate();
@@ -131,12 +135,15 @@ public:
 
     // ApplyRemoteState 선언 - 수정(11/20)
     void ApplyRemoteState(const glm::vec3& pos,
-        float yaw, float pitch, int block, int flags);
+        float yaw, float pitch, int block, int flags, uint8_t remoteSwingSeq);
 
     // 추가
     // 이동 패킷에 넣을 현재 이동 모드를 반환한다.
     // 0 = 걷기, 1 = 달리기, 2 = 웅크리기
     int GetMoveState() const { return move_state; }
+
+    // 이동 패킷에 담을 팔 휘두르기 시작 번호 반환
+    uint8_t GetSwingSeq() const { return swing_seq; }
 };
 
 

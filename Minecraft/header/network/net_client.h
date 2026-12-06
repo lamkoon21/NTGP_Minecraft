@@ -12,7 +12,7 @@ class World;
 struct JoinResult
 {
 	bool success = false;
-	uint8_t playerId = MAX_PLAYERS;
+	uint8_t playerId = INVALID_PLAYER_ID;
 	int32_t seed = 0;
 	uint8_t tickRate = 0;
 	uint32_t initialPacketCount = 0;
@@ -27,16 +27,12 @@ struct JoinResult
 // 원격 플레이어 목록 반환
 const std::vector<Character*>& Remotes();
 
-// 내 플레이어의 위치, 시선, 든 블록 정보를 서버로 전송
-void SendMove(const Character* player);
-
 // 추가
 // 내 위치, 시선, 슬롯, 이동 모드가 바뀌었으면 이동 패킷을 송신 버퍼에 등록한다.
 void QueueMove(const Character* player);
 
-// 한 칸의 블록 변경 요청을 송신 버퍼에 등록하고 멀티플레이 처리 여부 반환
-// x, y, z는 월드 좌표이고, blockType은 변경 후의 실제 블록 종류다.
-bool QueueBlockChange(int x, int y, int z, uint8_t blockType);
+// 한 칸의 블록 변경을 로컬 월드에 선반영하고 송신 버퍼에 요청 등록, 멀티플레이 처리 여부 반환
+bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType);
 
 // 메인 스레드에서 접속 작업을 시작하고, 시작 성공 여부를 반환
 bool BeginConnect(const char* ipv4);
@@ -59,8 +55,6 @@ bool FinishDisconnect();
 DWORD WINAPI ConnectThread(LPVOID arg);
 DWORD WINAPI RecvThread(LPVOID arg);
 DWORD WINAPI SendThread(LPVOID arg);
-bool ConnectServer(const char* ipv4, uint8_t& outPlayerId, int& outSeed, HANDLE cancelEvent = NULL);
-bool FinishServerJoin(bool acceptJoin);
 
 // 메인 스레드의 고정 갱신에서 원격 캐릭터 상태를 적용한다.
 void UpdateRemotes();
