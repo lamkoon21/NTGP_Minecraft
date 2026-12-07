@@ -70,6 +70,70 @@ void InitBuffer();
 
 int nowX = screenWidth / 2;
 int nowY = screenHeight / 2;
+static int ignoreMouseSteps = 0;
+
+// UI 글자가 정수 픽셀 배율(240p 기준)로 표시되는 중앙 16:9 뷰포트 계산
+static bool GetUiViewport(int width, int height, int& vx, int& vy, int& vw, int& vh)
+{
+	if (width <= 0 || height <= 0)
+		return false;
+
+	const int scaleX = (width * 3) / 1280;
+	const int scaleY = height / 240;
+	const int scale = (scaleX < scaleY) ? scaleX : scaleY;
+
+	if (scale >= 1)
+	{
+		vw = (1280 * scale + 1) / 3;
+		vh = 240 * scale;
+	}
+	else if (width * 9 > height * 16)
+	{
+		vh = height;
+		vw = (height * 16) / 9;
+	}
+	else
+	{
+		vw = width;
+		vh = (width * 9) / 16;
+	}
+
+	if (vw <= 0 || vh <= 0)
+		return false;
+
+	vx = (width - vw) / 2;
+	vy = (height - vh) / 2;
+	return true;
+}
+
+// 16:9 비율을 유지하며 창 전체를 채우는 배경 뷰포트 설정
+static void SetCoverViewport(int width, int height)
+{
+	int bx = 0, by = 0, bw = width, bh = height;
+	if (width * 9 > height * 16)
+	{
+		bh = (width * 9 + 15) / 16;
+		by = (height - bh) / 2;
+	}
+	else
+	{
+		bw = (height * 16 + 8) / 9;
+		bx = (width - bw) / 2;
+	}
+	glViewport(bx, by, bw, bh);
+}
+
+// 창 좌표를 중앙 16:9 UI 뷰포트 기준 NDC 좌표로 변환
+static bool ScreenToUiNdc(int x, int y, float& outX, float& outY)
+{
+	int vx, vy, vw, vh;
+	if (!GetUiViewport(screenWidth, screenHeight, vx, vy, vw, vh))
+		return false;
+
+	outX = 2.0f * (static_cast<float>(x - vx) / static_cast<float>(vw)) - 1.0f;
+	outY = 2.0f * (static_cast<float>(screenHeight - y - vy) / static_cast<float>(vh)) - 1.0f;
+	return true;
+}
 
 Light light;
 UI gui;
@@ -86,13 +150,9 @@ void PassiveMotion(int x, int y);
 void Mouse(int button, int state, int x, int y);
 void MouseWheel(int button, int dir, int x, int y);
 
-//-----------------------------------
-//CreateWorld() 함수 선언
 void CreateWorld(int seed, World*& targetWorld, Character*& targetPlayer,
 	bool hasSavedPos = false, glm::vec3 savedPos = glm::vec3(0.0f));
 
-// 기존 월드와 플레이어가 존재하는 지 
-// 검사하기 위해 nullptr로 초기화
 Character* player = nullptr;
 Renderer renderer;
 GLuint VBO;
@@ -286,38 +346,32 @@ int main(int argc, char** argv)
 	return 0;
 }
 
-//CreateWorld() 함수 정의
 void CreateWorld(int seed, World*& targetWorld, Character*& targetPlayer, bool hasSavedPos, glm::vec3 savedPos)
 {
 	if (world == targetWorld || player == targetPlayer)
 		SetActiveWorld(nullptr, nullptr);
 
-	// 기존 플레이어 삭제
 	if (targetPlayer != nullptr)
 	{
 		delete targetPlayer;
 		targetPlayer = nullptr;
 	}
 
-	// 기존 월드 삭제
 	if (targetWorld != nullptr)
 	{
 		delete targetWorld;
 		targetWorld = nullptr;
 	}
 
-	// 새로운 월드 생성
 	targetWorld = new World(seed);
 	targetWorld->GenerateWorld();
 	targetWorld->Init();
 
-	// 새로운 플레이어 생성
 	const bool useSavedPos = hasSavedPos &&
 		std::isfinite(savedPos.x) && std::isfinite(savedPos.y) && std::isfinite(savedPos.z);
 	targetPlayer = useSavedPos ? new Character(targetWorld, savedPos) : new Character(targetWorld);
 	targetPlayer->Init();
 
-	// 플레이어 위치 설정
 	targetWorld->SetPlayerPos(targetPlayer->camera.Position);
 	if (useSavedPos)
 		targetWorld->Update();
@@ -416,8 +470,6 @@ void StartMultiplayer()
 		if (!ProcessPackets(nullptr))
 		{
 			state = StartState::Idle;
-			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
-			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
 			RequestDisconnect();
 			multi.OpenError("Disconnected", true);
 			glutPostRedisplay();
@@ -436,8 +488,6 @@ void StartMultiplayer()
 		if (!ProcessPackets(multiWorld))
 		{
 			state = StartState::Idle;
-			// 연결 끊김을 확인했으므로 스레드에 종료 신호를 보낸다.
-			// 실제 종료 확인과 자원 해제는 다음 MultiplayerTimer() 호출에서 진행한다.
 			RequestDisconnect();
 
 			DestroyMultiWorld();
@@ -447,7 +497,6 @@ void StartMultiplayer()
 			return;
 		}
 
-		// 초기 패킷 중 게임에 적용한 개수로 진행 상태 갱신
 		if (multi.applied_packet_count != InitialPacketsApplied())
 		{
 			multi.applied_packet_count = InitialPacketsApplied();
@@ -456,17 +505,15 @@ void StartMultiplayer()
 		if (multi.applied_packet_count < multi.initial_packet_count)
 			return;
 
-		// 추가: 마지막 화면 갱신 전에 로딩이 끝나도 완료 출력 보장
 		std::cout << "\rLoading... 100%   " << std::endl;
 
-		// 초기 블록 변경 적용 후 최초 입장 스폰 높이 재조정
+		// 초기 블록 변경 반영 후 최초 입장 스폰 높이 재조정
 		if (!pendingHasSavedPos && multiWorld != nullptr && multiPlayer != nullptr)
 		{
 			multiPlayer->SetPosition(multiWorld->GetStartPos());
 			multiWorld->SetPlayerPos(multiPlayer->camera.Position);
 		}
 
-		// 초기 패킷을 모두 적용하면 로딩 화면을 닫고 게임 시작
 		state = StartState::Idle;
 		multi.is_loading = false;
 		multi.is_open = false;
@@ -486,14 +533,11 @@ void MultiplayerTimer(int)
 {
 	static int lastFrame = -1;
 
-	// 타이틀이나 일시정지 화면에서도 실행되는 타이머에서 종료 정리를 진행한다.
+	// 이전 연결 정리 완료 전까지 재접속 요청 보류
 	if (!FinishDisconnect()) {
-		// 정리 완료 전 재접속 요청은 유지하고 50ms 뒤 재확인
 		glutTimerFunc(multiTimerInterval, MultiplayerTimer, 0);
 		return;
 	}
-
-	// 여기부터는 기존 멀티 화면·게임 처리와 타이머 재예약 코드를 수행한다.
 
 	if (multi.is_open)
 	{
@@ -539,30 +583,46 @@ void Display()
 	glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	if (multi.is_open) multi.render_multi(screenWidth, screenHeight);	// 멀티 IP 입력 화면
+	if (multi.is_open)
+	{
+		int vx, vy, vw, vh;
+		if (GetUiViewport(screenWidth, screenHeight, vx, vy, vw, vh))
+		{
+			SetCoverViewport(screenWidth, screenHeight);
+			multi.render_multi(vx, vy, vw, vh);
+			glViewport(0, 0, screenWidth, screenHeight);
+		}
+	}
 
-	else if (title.game_start == false) title.render_title();		// 타이틀
+	else if (title.game_start == false)
+	{
+		int vx, vy, vw, vh;
+		if (GetUiViewport(screenWidth, screenHeight, vx, vy, vw, vh))
+		{
+			SetCoverViewport(screenWidth, screenHeight);
+			title.render_title(vx, vy, vw, vh);
+			glViewport(0, 0, screenWidth, screenHeight);
+		}
+	}
 
 	else if (world != nullptr && player != nullptr)					// 게임 중
 	{
 		// 1. 월드
 		renderer.RenderWorld(world);
 
-		// 2. 원격 플레이어
-		// 월드의 깊이 정보가 남아 있을 때 그려야 벽에 가려진다.
+		// 2. 원격 플레이어 (월드 깊이 버퍼 유지 상태에서 렌더링)
 		if (multiplayerPlaying)
 		{
 			for (Character* remote : Remotes())
 			{
-				if (remote == nullptr || remote == player)
+				if (remote == nullptr || remote == player || !world->IsChunkActive(remote->Position))
 					continue;
 
 				renderer.RenderCharacter(remote);
 			}
 		}
 
-		// 3. 내 캐릭터
-		// 1인칭에서는 내부에서 깊이 버퍼를 지우고 팔을 그린다.
+		// 3. 내 캐릭터 (1인칭 시 내부에서 깊이 버퍼 초기화)
 		renderer.RenderCharacter(player);
 
 		// 4. 화면 UI
@@ -571,10 +631,15 @@ void Display()
 		// 5. 일시정지 화면
 		if (pause.go_to_pause)
 		{
-			glDisable(GL_DEPTH_TEST);
-			glDisable(GL_CULL_FACE);
-			pause.render_pause();
-			renderer.SetupGL();
+			int vx, vy, vw, vh;
+			if (GetUiViewport(screenWidth, screenHeight, vx, vy, vw, vh))
+			{
+				glDisable(GL_DEPTH_TEST);
+				glDisable(GL_CULL_FACE);
+				pause.render_pause(vx, vy, vw, vh);
+				glViewport(0, 0, screenWidth, screenHeight);
+				renderer.SetupGL();
+			}
 		}
 	}
 
@@ -586,8 +651,18 @@ void Reshape(int w, int h)
 {
 	screenWidth = w;
 	screenHeight = h;
+	if (w <= 0 || h <= 0)
+		return;
 	glViewport(0, 0, w, h);
 	renderer.SetScreenSize(w, h);
+	// 전체화면 전환이나 창 크기 변경 직후 마우스 워프로 시점 튐 방지
+	if (title.game_start && !pause.go_to_pause)
+	{
+		nowX = w / 2;
+		nowY = h / 2;
+		glutWarpPointer(nowX, nowY);
+		ignoreMouseSteps = 3;
+	}
 	glutPostRedisplay();
 }
 
@@ -632,11 +707,10 @@ void Keyboard(unsigned char key, int x, int y)
 }
 
 
-// Existing movement/physics constants are per simulation tick, not per frame.
+// 60Hz 고정 시뮬레이션 스텝 수 계산
 static int SimulationSteps(double elapsed, double& accumulator)
 {
     constexpr double step = 1.0 / 60.0;
-    // Discard excessive catch-up time after a debugger stop or long stall.
     if (elapsed > 0.25) elapsed = 0.25;
     accumulator += elapsed;
     int count = 0;
@@ -690,7 +764,6 @@ void IdleFunction()
     const bool simulating = title.game_start && (!pause.go_to_pause || multiplayerPlaying);
     const bool acceptInput = title.game_start && !pause.go_to_pause;
     static bool wasAcceptingInput = false;
-    static int ignoreMouseSteps = 0;
 
     if (simulating && wasPlaying) {
         const int midX = screenWidth / 2;
@@ -715,7 +788,6 @@ void IdleFunction()
                     --ignoreMouseSteps;
                 }
                 else {
-                    // Mouse displacement is already accumulated: consume it only once.
                     player->camera.ProcessMouseMovement(nowX - midX, midY - nowY);
                 }
                 glutWarpPointer(midX, midY);
@@ -730,46 +802,15 @@ void IdleFunction()
                 world->SetPlayerPos(player->camera.Position);
                 world->Update();
 
-				// 12/03 추가
 				if (multiplayerPlaying) {
-					// 게임은 초당 60스텝이므로 3스텝마다 확인하면 초당 20회다.
-					// QueueMove()가 상태를 비교하므로 실제 패킷은 변화가 있을 때만 등록된다.
+					// 60Hz 고정 스텝 기준 3스텝마다(20Hz) 이동 상태 전송 확인
 					if (++moveSendStep >= 3) {
 						moveSendStep = 0;
 						QueueMove(player);
 					}
 
-					// 원격 캐릭터는 매 고정 스텝마다 보간된 위치와 시선을 적용한다.
 					UpdateRemotes();
 				}
-
-                // [미구현] 네트워크 갱신과 게임 중 연결 끊김 처리 (설계: IdleFunction 수정)
-                // net.Update()와 net.Disconnect()가 아직 없어서 주석으로 둔다.
-                // 두 함수를 구현한 뒤 아래 주석을 풀고 필요한 내용을 추가할 것.
-                //
-                // - net.Update(world, player): 받은 패킷을 반영하고 내 위치를 보낸다.
-                //   연결이 끊겼으면 false를 돌려준다. 싱글플레이에서는 아무 일도 하지 않고 true를 돌려주게 만들어,
-                //   멀티인지 따로 검사하지 않고 매 틱 부른다.
-                //   일시정지 중에는 이 반복문이 돌지 않으므로 그동안 온 패킷은 큐에 쌓였다가 재개할 때 반영된다.
-                // - 끊겼으면 net.Disconnect()로 연결을 정리하고 게임을 멈춘 뒤 IP 입력 화면으로 돌아간다.
-                // - multi.Open()은 GL 상태를 바꾸지 않는다. 게임 중 켜 둔 깊이 테스트 · 컬링과 숨긴 커서를
-                //   여기서 직접 되돌려야 한다(기존 일시정지 진입과 같은 처리).
-                //   빠뜨리면 2D 화면이 컬링 · 깊이 테스트에 걸려 IP 입력 화면이 제대로 그려지지 않는다.
-                // - break로 반복문을 빠져나오고 남은 스텝은 버린다.
-                /*
-                if (!net.Update(world, player))
-                {
-                    net.Disconnect();
-                    title.game_start = false;
-
-                    glDisable(GL_DEPTH_TEST);
-                    glDisable(GL_CULL_FACE);
-                    glutSetCursor(GLUT_CURSOR_LEFT_ARROW);
-
-                    multi.Open("Disconnected");
-                    break;
-                }
-                */
             }
         }
     }
@@ -784,12 +825,17 @@ void IdleFunction()
         }
     }
     wasPlaying = simulating;
-    // Rendering is independent of the simulation frequency; no FPS cap or sleep.
     glutPostRedisplay();
 }
 
 void SpecialKeyboard(int key, int x, int y)
 {
+	if (key == GLUT_KEY_F11)
+	{
+		glutFullScreenToggle();
+		return;
+	}
+
 	if (multi.is_open) multi.Input_specialkeyboard(key); // 멀티 IP 입력 화면
 
 	else if (title.game_start == false) title.Input_specialkeyboard(key); // 타이틀
@@ -807,15 +853,20 @@ void Mouse(int button, int state, int x, int y)
 	nowX = x;
 	nowY = y;
 
-	// 마우스 좌표를 OpenGL 좌표로 변환
-	float glx = ((float)x - (float)screenWidth / 2.0f) * (1.0f / ((float)screenWidth / 2.0f));
-	float gly = -((float)y - (float)screenHeight / 2.0f) * (1.0f / ((float)screenHeight / 2.0f));
+	float glx = 0.0f;
+	float gly = 0.0f;
+	const bool hasUiCoord = ScreenToUiNdc(x, y, glx, gly);
 
-	if (multi.is_open) multi.Input_mouse(button, state, glx, gly);	// 멀티 IP 입력 화면
+	if (multi.is_open)
+	{
+		if (hasUiCoord)
+			multi.Input_mouse(button, state, glx, gly);
+	}
 
 	else if (title.game_start == false)	// 타이틀
 	{
-		title.Input_mouse(button, state, glx, gly);
+		if (hasUiCoord)
+			title.Input_mouse(button, state, glx, gly);
 
 		if (title.game_start) // 게임 시작 누름
 		{
@@ -825,7 +876,8 @@ void Mouse(int button, int state, int x, int y)
 
 	else if (pause.go_to_pause)	// 게임 중 일시정지
 	{
-		pause.Input_mouse(button, state, glx, gly);
+		if (hasUiCoord)
+			pause.Input_mouse(button, state, glx, gly);
 		if (pause.go_to_pause == false && pause.go_to_title == false) glutSetCursor(GLUT_CURSOR_NONE);
 	}
 
@@ -856,9 +908,10 @@ void PassiveMotion(int x, int y)
 	nowX = x;
 	nowY = y;
 
-	// 마우스 좌표를 OpenGL 좌표로 변환
-	float glx = ((float)x - (float)screenWidth / 2.0f) * (1.0f / ((float)screenWidth / 2.0f));
-	float gly = -((float)y - (float)screenHeight / 2.0f) * (1.0f / ((float)screenHeight / 2.0f));
+	float glx = 0.0f;
+	float gly = 0.0f;
+	if (!ScreenToUiNdc(x, y, glx, gly))
+		return;
 
 	if (multi.is_open)
 	{

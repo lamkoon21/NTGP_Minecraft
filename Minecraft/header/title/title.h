@@ -317,7 +317,7 @@ public:
 
 	}
 
-	void render_title()
+	void render_title(int vx, int vy, int vw, int vh)
 	{
 		titleShader.use();
 
@@ -325,6 +325,7 @@ public:
 		glBindVertexArray(VAO_background);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
+		glViewport(vx, vy, vw, vh);
 		UseTexture_title("title_name");
 		glBindVertexArray(VAO_title_name);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);

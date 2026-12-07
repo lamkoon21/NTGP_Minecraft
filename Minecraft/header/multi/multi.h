@@ -356,19 +356,18 @@ public:
 		glEnableVertexAttribArray(2);
 	}
 
-	void render_multi(int width, int height)
+	void render_multi(int vx, int vy, int vw, int vh)
 	{
-		if (width <= 0 || height <= 0)
+		if (vw <= 0 || vh <= 0)
 			return;
 
 		multiShader.use();
 
-		// 배경: 기존 텍스처 유지
 		UseTexture_multi("background");
 		glBindVertexArray(VAO_MUI_background);
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 
-		// 오류 화면: 제목, 사유, Quit to Title 버튼만 표시
+		glViewport(vx, vy, vw, vh);
 		if (is_error)
 		{
 			RenderQuitButton();
@@ -378,18 +377,16 @@ public:
 			if (reasonSlot >= 0)
 				RenderStatusQuad(reasonSlot);
 			else
-				RenderStatusText(width, height, message);
+				RenderStatusText(vx, vy, vw, vh, message);
 			return;
 		}
 
-		// 로딩 화면: 중앙 Loading... 애니메이션 표시
 		if (is_loading)
 		{
 			RenderStatusQuad(3 + AnimationFrame());
 			return;
 		}
 
-		// 접속 중 화면: 중앙 Connecting... 애니메이션과 Cancel 버튼 표시
 		if (message == "Connecting...")
 		{
 			RenderCancelButton();
@@ -397,7 +394,6 @@ public:
 			return;
 		}
 
-		// 버튼·입력창·안내 문구: 기존 텍스처 유지
 		UseTexture_multi("button");
 
 		for (int i = 0; i < 3; ++i)
@@ -415,11 +411,10 @@ public:
 			glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 		}
 
-		// 입력한 IP: 기존 글자 텍스처 유지
-		RenderIpText(width, height);
+		RenderIpText(vw, vh);
 
 		if (!message.empty())
-			RenderStatusText(width, height, message);
+			RenderStatusText(vx, vy, vw, vh, message);
 	}
 
 	void UseTexture_multi(const char* key)
@@ -477,19 +472,15 @@ public:
 	}
 
 	std::string ip;
-	std::string message; // 화면에 표시할 메시지 (Connecting..., Connection failed, Disconnected)
+	std::string message;
 	int select_menu = 0;
 	bool is_open = false;
 
-	// main에서 요청을 처리한 뒤 false로 되돌림
 	bool request_connect = false;
 	bool request_cancel = false;
 	bool go_to_title = false;
 
-	// 화면을 연다. 처음 들어올 때와 접속 실패 · 끊김으로 돌아올 때 모두 사용
-	// 마지막으로 입력한 IP는 그대로 두고 표시할 메시지만 바꾼다.
-	// 깊이 테스트 · 컬링 · 커서 같은 GL 상태는 바꾸지 않는다.
-	// 게임 화면에서 돌아올 때는 부르는 쪽(IdleFunction의 끊김 처리)이 먼저 되돌린다.
+	// 마지막 입력 IP를 유지한 채 멀티플레이 화면 열기 (GL 상태 미변경)
 	void Open(const std::string& msg)
 	{
 		is_open = true;
@@ -497,22 +488,18 @@ public:
 		is_connection_lost = false;
 		message = msg;
 
-		// 남아 있던 요청을 지워 같은 요청으로 다시 접속하거나 타이틀로 가지 않게 한다.
 		request_connect = false;
 		request_cancel = false;
 		go_to_title = false;
 		select_menu = 0;
 
-		// 화면을 열자마자 입력 커서가 보이도록 깜빡임을 처음부터 시작한다.
 		cursorBlinkStart = std::chrono::steady_clock::now();
 
-		// 초기화
 		is_loading = false;
 		initial_packet_count = 0;
 		applied_packet_count = 0;
 	}
 
-	// 입장 성공 후 로딩 화면으로 전환
 	void OpenLoading(uint32_t initialPacketCount)
 	{
 		is_open = true;
@@ -529,7 +516,6 @@ public:
 		cursorBlinkStart = std::chrono::steady_clock::now();
 	}
 
-	// 접속 실패나 연결 끊김 시 사유와 Quit to Title 버튼만 있는 오류 화면 열기
 	void OpenError(const std::string& reason, bool connectionLost = false)
 	{
 		is_open = true;
@@ -558,7 +544,6 @@ public:
 
 	void Input_keyboard(unsigned char key)
 	{
-		// 오류 화면에서는 ESC와 Enter로 타이틀 복귀
 		if (is_error)
 		{
 			if (key == 27 || key == 13)
@@ -566,7 +551,6 @@ public:
 			return;
 		}
 
-		// 접속 또는 로딩 중 ESC 입력 시 취소 요청 전달
 		if (key == 27)
 		{
 			request_connect = false;
@@ -577,7 +561,6 @@ public:
 			return;
 		}
 
-		// 접속 중 화면에서 Enter로 선택된 Cancel 실행
 		if (message == "Connecting...")
 		{
 			if (key == 13 && select_menu == -1)
@@ -585,8 +568,6 @@ public:
 			return;
 		}
 
-		// 접속 요청 대기·접속 중·로딩 중에는
-	// Enter와 IP 편집을 막는다.
 		const bool busy =
 			request_connect ||
 			is_loading;
@@ -609,14 +590,12 @@ public:
 			break;
 
 		default:
-			// IPv4 주소: 숫자와 점만 입력, 최대 15글자
 			if (ip.size() < maxIpLength && ((key >= '0' && key <= '9') || key == '.'))
 				ip += key;
 			break;
 		}
 	}
 
-	// 방향키 입력: SpecialKeyboard()에서 호출
 	void Input_specialkeyboard(int key)
 	{
 		if (is_loading)
@@ -654,7 +633,6 @@ public:
 
 		if (button == GLUT_LEFT_BUTTON && state == GLUT_DOWN)
 		{
-			// 클릭한 위치에 맞춰 메뉴 선택 갱신
 			Input_motion(x, y);
 
 			// enter button
@@ -681,7 +659,6 @@ public:
 			return;
 		}
 
-		// 오류 및 접속 중 화면에서는 하단 버튼만 판정
 		if (is_error || message == "Connecting...")
 		{
 			if (-0.21375f < x && x < 0.21375f && -0.48f < y && y < -0.32f)
@@ -701,7 +678,6 @@ public:
 	}
 
 private:
-	// Quit to Title 버튼과 글자 렌더링
 	void RenderQuitButton()
 	{
 		UseTexture_multi("button");
@@ -711,7 +687,6 @@ private:
 		glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0);
 	}
 
-	// Connecting 화면 하단 Cancel 버튼과 글자 렌더링
 	void RenderCancelButton()
 	{
 		UseTexture_multi("button");
@@ -720,7 +695,6 @@ private:
 		RenderStatusQuad(14);
 	}
 
-	// 상태 및 오류 텍스처 슬롯 하나를 화면에 렌더링
 	void RenderStatusQuad(int slot)
 	{
 		UseTexture_multi("status");
@@ -728,7 +702,6 @@ private:
 		glDrawElementsBaseVertex(GL_TRIANGLES, 6, GL_UNSIGNED_INT, 0, slot * 4);
 	}
 
-	// 오류 사유 문자열에 대응하는 텍스처 슬롯 번호 반환
 	static int ErrorReasonSlot(const std::string& reason)
 	{
 		if (reason == "Server is full") return 6;
@@ -752,7 +725,6 @@ private:
 
 	void RenderIpText(int width, int height)
 	{
-		// 0.5초마다 커서를 깜빡임
 		const bool showCursor = message != "Connecting..." && AnimationFrame() == 0;
 		if ((ip.empty() && !showCursor) || width <= 0 || height <= 0)
 			return;
@@ -763,7 +735,7 @@ private:
 		const float glyphHeight = 32.0f;
 		const float atlasBlockSize = 4.0f;
 
-		// Enter IP 높이에 맞추고, 글꼴 블록마다 같은 수의 화면 픽셀을 사용
+		// 글꼴 픽셀이 화면 픽셀 정배수로 떨어지도록 크기 정렬
 		const float screenPixelWidth = 2.0f / width;
 		const float screenPixelHeight = 2.0f / height;
 		const float labelHeight = (MUI_enter_ip_words[1] - MUI_enter_ip_words[9]) / screenPixelHeight;
@@ -778,7 +750,6 @@ private:
 		std::array<IpTextVertex, (maxIpLength + 1) * 6> vertices;
 		int vertexCount = 0;
 		const std::size_t textLength = std::min(ip.size(), maxIpLength);
-		// 커서가 보이면 문자열 끝에 한 칸 더 그림
 
 		const std::size_t glyphCount = textLength + static_cast<std::size_t>(showCursor);
 		for (std::size_t i = 0; i < glyphCount; ++i)
@@ -814,10 +785,10 @@ private:
 		glDrawArrays(GL_TRIANGLES, 0, vertexCount);
 	}
 
-	void RenderStatusText(int width, int height,
+	void RenderStatusText(int vx, int vy, int vw, int vh,
 		const std::string& text)
 	{
-		if (width <= 0 || height <= 0 || text.empty())
+		if (vw <= 0 || vh <= 0 || text.empty())
 			return;
 
 		GLint previousProgram = 0;
@@ -843,8 +814,8 @@ private:
 
 		// 입력창 아래, 뒤로 가기 버튼 위
 		glWindowPos2i(
-			(width - textWidth) / 2,
-			static_cast<int>(height * 0.39f)
+			vx + (vw - textWidth) / 2,
+			vy + static_cast<int>(vh * 0.39f)
 		);
 
 		glutBitmapString(GLUT_BITMAP_HELVETICA_18, bytes);

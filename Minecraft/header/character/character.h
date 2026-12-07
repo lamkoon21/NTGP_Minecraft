@@ -49,7 +49,6 @@ private:
     float crouch_amount = 0.0f;
     float sprint_fov = 0.0f;
 
-    // Reference swing duration: about one third of a second at 60 Hz.
     static constexpr int HAND_SWING_TICKS = 15;
     int hand_swing_ticks = 0;
     uint8_t swing_seq = 0;
@@ -69,7 +68,6 @@ private:
     const float MAX_SPEED = 10.0;
     const float GRAVITY_ACC = 8.9f;
 
-    // OBJ vertices and joint offsets are authored in meters at scale 1.
     static constexpr float CHARACTER_HEIGHT = 1.8f;
     static constexpr float CROUCH_HEIGHT = 1.5f;
     static constexpr float CROUCH_BODY_DEG = 28.65f;
@@ -133,16 +131,13 @@ public:
     void Update();
     glm::mat4 GetViewMatrix();
 
-    // ApplyRemoteState 선언 - 수정(11/20)
     void ApplyRemoteState(const glm::vec3& pos,
         float yaw, float pitch, int block, int flags, uint8_t remoteSwingSeq);
 
-    // 추가
-    // 이동 패킷에 넣을 현재 이동 모드를 반환한다.
-    // 0 = 걷기, 1 = 달리기, 2 = 웅크리기
+    // 이동 모드 반환 (0=걷기, 1=달리기, 2=웅크리기)
     int GetMoveState() const { return move_state; }
 
-    // 이동 패킷에 담을 팔 휘두르기 시작 번호 반환
+    // 팔 휘두르기 시작 번호 반환
     uint8_t GetSwingSeq() const { return swing_seq; }
 };
 

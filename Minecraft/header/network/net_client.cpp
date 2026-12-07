@@ -18,13 +18,11 @@ static constexpr DWORD CONNECT_TIMEOUT_MS = 5000;
 static constexpr DWORD JOIN_TIMEOUT_MS = 10000;
 static constexpr DWORD SEND_TIMEOUT_MS = 5 * 60 * 1000;
 
-// 수신 큐에 복사해서 보관할 패킷 데이터
 typedef struct ReceivedPacket
 {
 	char data[MAX_PACKET_SIZE];
 } ReceivedPacket;
 
-// 서버 처리 완료 응답을 기다리는 블록 변경 요청 정보
 struct PendingBlockRequest
 {
 	uint32_t seq = 0;
@@ -33,7 +31,7 @@ struct PendingBlockRequest
 	int z = 0;
 };
 
-// 예측 반영된 좌표의 서버 확정 블록과 남은 대기 요청 수
+// 예측 중인 좌표의 서버 확정 블록과 남은 대기 요청 수
 struct BlockSyncState
 {
 	BlockType confirmed = BlockType::AIR;
@@ -44,49 +42,40 @@ typedef struct NetClient
 {
 	SOCKET sock = INVALID_SOCKET;
 	HANDLE recvThread = NULL;
-	// 서버의 플레이어 ID별 원격 캐릭터와 보간 상태
-	std::vector<Character*> remotes;		// 내 캐릭터를 제외한 원격 플레이어 목록
-	std::vector<RemotePlayer> remoteStates;	// 원격 플레이어의 목표 추적 보간 상태
-	uint32_t initialPacketsApplied = 0;	// 게임에 적용을 마친 초기 패킷 수
-	bool winsockStarted = false;		// Winsock 초기화 성공 여부 기록, 재접속 시 중복 초기화 방지
+	std::vector<Character*> remotes;
+	std::vector<RemotePlayer> remoteStates;
+	uint32_t initialPacketsApplied = 0;
+	bool winsockStarted = false;
 
-	std::queue<ReceivedPacket> packets;	// 게임 갱신에서 처리할 수신 패킷 목록
-	CRITICAL_SECTION queueCS;			// 수신 스레드와 게임 갱신의 큐 동시 접근 방지
-	bool queueCSInitialized = false;	// 연결 해제 시 임계 영역 정리 여부 확인
-	std::atomic<bool> disconnected{};	// 게임 갱신에서 서버 연결 끊김 확인
-	uint8_t playerId = INVALID_PLAYER_ID;	// 원격 플레이어 처리에서 내 ID 구분
-	HANDLE quitEvent = NULL;				// 종료 요청 (수동 리셋)
-	HANDLE sendEvent = NULL;				// 송신 알림 (자동 리셋)
+	std::queue<ReceivedPacket> packets;
+	CRITICAL_SECTION queueCS;
+	bool queueCSInitialized = false;
+	std::atomic<bool> disconnected{};
+	uint8_t playerId = INVALID_PLAYER_ID;
+	HANDLE quitEvent = NULL; // 수동 리셋 종료 이벤트
+	HANDLE sendEvent = NULL; // 자동 리셋 송신 알림 이벤트
 	CRITICAL_SECTION sendCS;
-	bool sendCSInitialized = false;	// 연결 해제 시 송신 임계 영역 정리 여부 확인
+	bool sendCSInitialized = false;
 	std::vector<char> sendBuf;
 
-	//추가
-	// 송신 버퍼에 마지막으로 등록한 내 상태. 다음 이동 패킷과 비교할 때 사용한다.
 	PlayerState lastQueuedMove{};
-
-	// 첫 등록 전에는 비교 대상이 없으므로 무조건 첫 상태를 등록한다.
 	bool hasQueuedMove = false;
-	std::deque<PendingBlockRequest> pendingBlockRequests;	// 전송 순서대로 보관하는 블록 변경 대기 큐
-	std::map<std::tuple<int, int, int>, BlockSyncState> blockSyncStates;	// 예측 중인 좌표별 확정 블록과 대기 수
-	uint32_t nextBlockSeq = 1;								// 다음 블록 변경 요청에 부여할 번호
+	std::deque<PendingBlockRequest> pendingBlockRequests;
+	std::map<std::tuple<int, int, int>, BlockSyncState> blockSyncStates;
+	uint32_t nextBlockSeq = 1;
 
-	// ConnectThread에서 사용하는 접속 정보와 결과, 송신 스레드 핸들
 	char connectIp[INET_ADDRSTRLEN]{};
 	HANDLE connectThread = NULL;
 	HANDLE connectDoneEvent = NULL;
 	HANDLE sendThread = NULL;
 	JoinResult joinResult;
-	bool closing = false;						// 연결 종료 요청 진행 여부
-
+	bool closing = false;
 } NetClient;
 
-// 서버 접속 결과와 송수신 관리 정보를 저장하는 전역 변수
 static NetClient net{};
 
 bool BeginConnect(const char* ipv4)
 {
-	// 진행 중이거나 정리되지 않은 접속 작업 유지
 	if (net.connectThread != NULL || net.closing ||
 		net.recvThread != NULL || net.sendThread != NULL || net.quitEvent != NULL)
 		return false;
@@ -121,16 +110,12 @@ bool TakeJoinResult(JoinResult& outResult)
 {
 	if (net.connectThread == NULL)
 		return false;
-	// 접속 스레드의 종료 여부를 대기 없이 확인
 	if (WaitForSingleObject(net.connectThread, 0) != WAIT_OBJECT_0)
 		return false;
 
 	outResult = net.joinResult;
-	// 입장 성공 시 초기 패킷 적용 수와 전송 상태 초기화
 	if (outResult.success) {
 		net.initialPacketsApplied = 0;
-		//추가
-		// 새 접속의 첫 상태는 이전 접속의 마지막 상태와 같아도 서버에 알려야 한다.
 		net.hasQueuedMove = false;
 		net.pendingBlockRequests.clear();
 		net.blockSyncStates.clear();
@@ -155,7 +140,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 	if (client == NULL)
 		return 0;
 
-	// 접속에 필요한 이벤트와 이전 연결 자원의 정리 여부 확인
 	if (client->quitEvent == NULL || client->connectDoneEvent == NULL ||
 		client->sock != INVALID_SOCKET || client->recvThread != NULL ||
 		client->sendThread != NULL || client->sendEvent != NULL ||
@@ -173,7 +157,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 	WSAEVENT socketEvent = WSA_INVALID_EVENT;
 	const char* error = "Connection failed";
 
-	// 각 단계에서 실패하면 아래의 공통 자원 정리로 이동
 	do {
 		DWORD quitStatus = WaitForSingleObject(client->quitEvent, 0);
 		if (quitStatus != WAIT_TIMEOUT) {
@@ -181,7 +164,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// Winsock 초기화 및 재접속 시 중복 초기화 방지
 		if (!client->winsockStarted) {
 			WSADATA data{};
 			if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
@@ -191,7 +173,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			client->winsockStarted = true;
 		}
 
-		// IPv4 형식 검사 및 서버 접속 주소 구성
 		sockaddr_in address{};
 		address.sin_family = AF_INET;
 		address.sin_port = htons(SERVER_PORT);
@@ -203,16 +184,14 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		if (sock == INVALID_SOCKET)
 			break;
 
-		// 연결 이벤트 등록 및 소켓의 논블로킹 모드 전환
 		socketEvent = WSACreateEvent();
 		if (socketEvent == WSA_INVALID_EVENT ||
 			WSAEventSelect(sock, socketEvent, FD_CONNECT) == SOCKET_ERROR)
 			break;
 
-		// 취소 이벤트를 먼저 두어 두 신호가 겹치면 취소 우선
+		// 취소 이벤트를 먼저 배치해 동시 신호 시 취소 우선
 		const HANDLE events[2] = { client->quitEvent, socketEvent };
 
-		// TCP 연결 요청 및 최대 5초 동안 연결 결과 대기
 		const ULONGLONG connectDeadline = GetTickCount64() + CONNECT_TIMEOUT_MS;
 		bool connected = connect(sock, (const sockaddr*)&address, sizeof(address)) == 0;
 		if (!connected && WSAGetLastError() != WSAEWOULDBLOCK)
@@ -260,7 +239,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// TCP_NODELAY 설정 및 송수신과 연결 종료 이벤트 등록
 		BOOL nodelay = TRUE;
 		if (setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, (const char*)&nodelay, sizeof(nodelay)) == SOCKET_ERROR ||
 			WSAEventSelect(sock, socketEvent, FD_READ | FD_WRITE | FD_CLOSE) == SOCKET_ERROR) {
@@ -268,7 +246,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// CS_HELLO 전송부터 입장 응답 수신까지 10초 제한
+		// CS_HELLO 전송부터 입장 응답 수신까지 제한 시간 적용
 		const ULONGLONG joinDeadline = GetTickCount64() + JOIN_TIMEOUT_MS;
 		CS_HELLO_PACKET hello{};
 		PacketHeader header{};
@@ -289,7 +267,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 				break;
 			}
 
-			// 인사 패킷을 모두 보낸 뒤 응답을 수신, 일부만 처리되면 남은 바이트를 이어서 처리
 			const bool sending = sent < (int)sizeof(hello);
 			int bytes;
 			if (sending)
@@ -303,7 +280,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 				}
 				else {
 					received += bytes;
-					// 헤더로 승인과 거절을 구분하고, 해당 패킷 크기만큼만 수신
+					// 뒤따르는 초기 패킷을 남기기 위해 입장 응답 크기만큼만 수신
 					if (received == (int)sizeof(PacketHeader)) {
 						memcpy(&header, buffer, sizeof(header));
 						if ((header.type != SC_JOIN_OK || header.size != sizeof(SC_JOIN_OK_PACKET)) &&
@@ -322,7 +299,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 				break;
 			}
 
-			// 송수신할 수 있을 때까지 소켓 이벤트와 취소 이벤트 대기
 			const ULONGLONG now = GetTickCount64();
 			if (now >= joinDeadline) {
 				error = "Join response timed out";
@@ -348,7 +324,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		if (!responseComplete)
 			break;
 
-		// 입장 거절 사유와 오류 문구 저장
 		if (header.type == SC_JOIN_REJECT) {
 			SC_JOIN_REJECT_PACKET reject{};
 			memcpy(&reject, buffer, sizeof(reject));
@@ -358,7 +333,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// 입장 승인 정보와 플레이어 ID, 틱 속도 검사
 		SC_JOIN_OK_PACKET packet{};
 		memcpy(&packet, buffer, sizeof(packet));
 		if (packet.id == INVALID_PLAYER_ID || packet.tick_rate == 0) {
@@ -371,7 +345,7 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// 접속용 소켓 이벤트 등록 해제, 소켓은 논블로킹 유지
+		// 접속용 소켓 이벤트 등록 해제 (논블로킹 유지)
 		if (WSAEventSelect(sock, NULL, 0) == SOCKET_ERROR) {
 			error = "Socket setup failed";
 			break;
@@ -379,7 +353,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		WSACloseEvent(socketEvent);
 		socketEvent = WSA_INVALID_EVENT;
 
-		// 송수신 임계 영역과 송신 알림 이벤트 초기화
 		error = "Network worker setup failed";
 		if (!InitializeCriticalSectionAndSpinCount(&client->queueCS, 0))
 			break;
@@ -399,7 +372,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// 후속 패킷 수신과 버퍼 전송을 담당할 스레드 생성
 		client->recvThread = CreateThread(NULL, 0, RecvThread, client, 0, NULL);
 		if (client->recvThread == NULL)
 			break;
@@ -407,7 +379,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		if (client->sendThread == NULL)
 			break;
 
-		// 송수신 시작 후에는 취소와 연결 끊김이 같은 종료 이벤트를 사용
 		quitStatus = WaitForSingleObject(client->quitEvent, 0);
 		if (quitStatus != WAIT_TIMEOUT) {
 			error = quitStatus == WAIT_OBJECT_0 ? "Connection interrupted" : "Cancel event failed";
@@ -418,7 +389,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 			break;
 		}
 
-		// 메인 스레드에 전달할 입장 결과 저장
 		result.success = true;
 		result.playerId = packet.id;
 		result.seed = packet.seed;
@@ -434,7 +404,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 		client->disconnected = true;
 		SetEvent(client->quitEvent);
 
-		// 생성된 스레드의 종료 확인 후 소켓과 공유 자원 정리
 		HANDLE* threads[2] = { &client->recvThread, &client->sendThread };
 		for (int i = 0; i < 2; ++i) {
 			if (*threads[i] != NULL) {
@@ -466,7 +435,6 @@ DWORD WINAPI ConnectThread(LPVOID arg)
 	if (socketEvent != WSA_INVALID_EVENT)
 		WSACloseEvent(socketEvent);
 
-	// 결과 저장 후 완료 이벤트로 메인 스레드에 알림
 	client->joinResult = result;
 	SetEvent(client->connectDoneEvent);
 	return 0;
@@ -499,7 +467,6 @@ DWORD WINAPI RecvThread(LPVOID arg)
 		if (ready == 0)
 			continue;
 
-		// 버퍼의 남은 공간에 서버 데이터 수신
 		const int received = recv(sock, buf + len, BUF_SIZE - len, 0);
 		if (received == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
 			continue;
@@ -509,27 +476,23 @@ DWORD WINAPI RecvThread(LPVOID arg)
 
 		while (client->quitEvent == NULL || WaitForSingleObject(client->quitEvent, 0) == WAIT_TIMEOUT)
 		{
-			// 완성된 패킷 추출, 아직 덜 받은 데이터는 다음 수신까지 보관
 			ReceivedPacket packet{};
 			const ExtractResult result = ExtractPacket(buf, len, packet.data);
 			if (result == EXTRACT_INCOMPLETE)
 				break;
 
-			// 잘못된 패킷 크기 수신 시 끊김 표시 후 수신 종료
 			if (result == EXTRACT_INVALID)
 			{
 				receiving = false;
 				break;
 			}
 
-			// 임계 영역 안에서 수신 패킷을 큐에 복사
 			EnterCriticalSection(&client->queueCS);
 			client->packets.push(packet);
 			LeaveCriticalSection(&client->queueCS);
 		}
 	}
 
-	// 서버 종료 또는 수신 오류를 게임 갱신에 전달
 	client->disconnected = true;
 	if (client->quitEvent != NULL)
 		SetEvent(client->quitEvent);
@@ -537,7 +500,6 @@ DWORD WINAPI RecvThread(LPVOID arg)
 	return 0;
 }
 
-// 논블로킹 소켓으로 송신 버퍼 전체 전송
 static bool SendNonBlocking(SOCKET sock, HANDLE quitEvent, const char* data, int len)
 {
 	int sent = 0;
@@ -567,7 +529,6 @@ static bool SendNonBlocking(SOCKET sock, HANDLE quitEvent, const char* data, int
 	return true;
 }
 
-// 송신 버퍼 전송
 DWORD WINAPI SendThread(LPVOID arg)
 {
 	NetClient* client = (NetClient*)arg;
@@ -591,7 +552,6 @@ DWORD WINAPI SendThread(LPVOID arg)
 		buffer.swap(client->sendBuf);
 		LeaveCriticalSection(&client->sendCS);
 
-		// 1초마다 핑 추가
 		if (GetTickCount64() >= nextPing)
 		{
 			CS_PING_PACKET ping{};
@@ -611,7 +571,6 @@ DWORD WINAPI SendThread(LPVOID arg)
 	return 0;
 }
 
-// 수신 패킷을 월드와 원격 플레이어에 반영
 bool ProcessPackets(World* world)
 {
 	if (net.connectThread != NULL || net.sock == INVALID_SOCKET)
@@ -627,7 +586,6 @@ bool ProcessPackets(World* world)
 	packets.swap(net.packets);
 	LeaveCriticalSection(&net.queueCS);
 
-	// 플레이어 좌표와 각도의 유효성, 허용 좌표 범위, 슬롯과 이동 모드 범위 검사
 	auto isValidState = [](const PlayerState& state) {
 		return std::isfinite(state.x) && std::isfinite(state.y) && std::isfinite(state.z) &&
 			std::isfinite(state.yaw) && std::isfinite(state.pitch) &&
@@ -673,12 +631,10 @@ bool ProcessPackets(World* world)
 				break;
 			}
 
-			// 들어온 ID를 수용할 수 있도록 원격 캐릭터와 보간 벡터 확장
 			if (packet.id >= net.remotes.size()) {
 				net.remotes.resize(packet.id + 1, nullptr);
 				net.remoteStates.resize(packet.id + 1);
 			}
-			// 해당 ID에 아직 없는 원격 캐릭터 생성
 			if (net.remotes[packet.id] == nullptr) {
 				net.remotes[packet.id] = new Character(world);
 				net.remotes[packet.id]->Init();
@@ -706,7 +662,6 @@ bool ProcessPackets(World* world)
 			if (packet.id == net.playerId || packet.id >= net.remotes.size())
 				break;
 
-			// 퇴장한 캐릭터와 해당 ID의 보간 기록 삭제
 			delete net.remotes[packet.id];
 			net.remotes[packet.id] = nullptr;
 			net.remoteStates[packet.id] = RemotePlayer{};
@@ -724,7 +679,6 @@ bool ProcessPackets(World* world)
 				packetError = true;
 				break;
 			}
-			// 보간 버퍼에 저장하기 전 모든 플레이어 상태 검사
 			for (int i = 0; i < packet.count; ++i) {
 				const SnapshotEntry& entry = packet.players[i];
 				if (entry.id == INVALID_PLAYER_ID || !isValidState(entry.state)) {
@@ -734,7 +688,6 @@ bool ProcessPackets(World* world)
 			}
 			if (packetError)
 				break;
-			// ID별 원격 보간 상태에 서버 틱과 플레이어 상태 반영
 			for (int i = 0; i < packet.count; ++i) {
 				const SnapshotEntry& entry = packet.players[i];
 				if (entry.id != net.playerId && entry.id < net.remotes.size() && net.remotes[entry.id] != nullptr)
@@ -806,10 +759,8 @@ bool ProcessPackets(World* world)
 			++net.initialPacketsApplied;
 	}
 
-	// 이번 수신 묶음에서 변경된 청크의 메시를 한 번씩 갱신
 	world->UpdateChangedMeshes();
 
-	// 패킷 오류를 연결 끊김으로 표시하고 송수신 종료 요청
 	if (packetError) {
 		net.disconnected = true;
 		if (net.quitEvent != NULL)
@@ -826,7 +777,6 @@ uint32_t InitialPacketsApplied()
 
 void RequestDisconnect()
 {
-	// 진행 중인 접속이나 연결 자원이 없으면 요청 생략
 	if (net.connectThread == NULL && net.recvThread == NULL && net.sendThread == NULL &&
 		net.sock == INVALID_SOCKET && net.quitEvent == NULL)
 		return;
@@ -842,14 +792,12 @@ bool FinishDisconnect()
 	if (!net.closing)
 		return true;
 
-	// 접속 스레드 종료를 먼저 확인한 뒤 송수신 스레드 종료 여부를 대기 없이 확인
 	HANDLE* threads[] = { &net.connectThread, &net.recvThread, &net.sendThread };
 	for (HANDLE* thread : threads) {
 		if (*thread != NULL && WaitForSingleObject(*thread, 0) != WAIT_OBJECT_0)
 			return false;
 	}
 
-	// 종료된 스레드와 이벤트 핸들, 소켓, 임계 영역 정리
 	HANDLE* handles[] = {
 		&net.connectThread, &net.connectDoneEvent,
 		&net.recvThread, &net.sendThread,
@@ -874,7 +822,6 @@ bool FinishDisconnect()
 		net.queueCSInitialized = false;
 	}
 
-	// 수신 큐, 송신 버퍼, 원격 플레이어와 연결 상태 초기화
 	std::queue<ReceivedPacket>().swap(net.packets);
 	net.sendBuf.clear();
 	net.pendingBlockRequests.clear();
@@ -915,7 +862,6 @@ void UpdateRemotes()
 		if (!net.remoteStates[id].Step(state))
 			continue;
 
-		// 한 스텝 보간한 상태를 원격 캐릭터에 적용
 		remote->ApplyRemoteState(
 			glm::vec3(state.x, state.y, state.z),
 			state.yaw,
@@ -927,12 +873,9 @@ void UpdateRemotes()
 	}
 }
 
-// 이동·블록 패킷의 바이트를 송신 버퍼에 복사하고 SendThread를 깨운다.
-// 메인 스레드에서 호출하며, true는 버퍼 등록과 이벤트 통지가 성공했다는 뜻이다.
+// 패킷 바이트를 송신 버퍼에 추가하고 송신 스레드 알림
 static bool QueuePacketBytes(const void* packet, std::size_t size)
 {
-	// 접속 스레드가 자원을 준비 중이거나 종료 정리가 시작됐으면 등록하지 않는다.
-	// 접속 스레드가 사용하는 자원을 읽기 전에 connectThread부터 확인한다.
 	if (net.connectThread != NULL || net.closing ||
 		net.disconnected.load() || net.sock == INVALID_SOCKET ||
 		net.sendThread == NULL || !net.sendCSInitialized ||
@@ -941,28 +884,21 @@ static bool QueuePacketBytes(const void* packet, std::size_t size)
 		return false;
 	}
 
-	// 대기 시간 0으로 종료 이벤트를 확인한다.
-	// WAIT_TIMEOUT이면 아직 종료 신호가 없으므로 등록을 계속한다.
 	if (WaitForSingleObject(net.quitEvent, 0) != WAIT_TIMEOUT)
 		return false;
 
 	const char* bytes = static_cast<const char*>(packet);
 
-	// SendThread도 sendBuf를 가져가므로 복사하는 동안만 잠근다.
-	// 호출자가 만든 지역 패킷은 함수가 끝나면 사라지지만, 복사한 바이트는 남는다.
 	EnterCriticalSection(&net.sendCS);
 	try {
 		net.sendBuf.insert(net.sendBuf.end(), bytes, bytes + size);
 	}
 	catch (...) {
-		// vector 확장 중 예외가 나도 임계영역이 잠긴 채 남지 않게 한다.
 		LeaveCriticalSection(&net.sendCS);
 		throw;
 	}
 	LeaveCriticalSection(&net.sendCS);
 
-	// 버퍼 등록을 마친 뒤 SendThread에 알린다.
-	// SendThread는 버퍼를 가져와 임계영역 밖에서 소켓으로 전송한다.
 	if (!SetEvent(net.sendEvent)) {
 		net.disconnected = true;
 		SetEvent(net.quitEvent);
@@ -972,7 +908,6 @@ static bool QueuePacketBytes(const void* packet, std::size_t size)
 	return true;
 }
 
-// 내 캐릭터의 현재 상태를 수집하고, 마지막 등록 상태와 달라졌을 때만 큐에 넣는다.
 void QueueMove(const Character* player)
 {
 	if (player == nullptr)
@@ -981,14 +916,12 @@ void QueueMove(const Character* player)
 	CS_MOVE_PLAYER_PACKET packet{};
 	PlayerState& s = packet.state;
 
-	// 위치는 캐릭터의 발 위치, 시선은 카메라의 각도를 사용한다.
 	s.x = player->Position.x;
 	s.y = player->Position.y;
 	s.z = player->Position.z;
 	s.yaw = player->camera.Yaw;
 	s.pitch = player->camera.Pitch;
 
-	// 패킷에 넣기 전에 좌표·각도와 슬롯·이동 모드의 유효 범위를 확인한다.
 	const int mode = player->GetMoveState();
 	if (!std::isfinite(s.x) || !std::isfinite(s.y) ||
 		!std::isfinite(s.z) || !std::isfinite(s.yaw) ||
@@ -999,13 +932,10 @@ void QueueMove(const Character* player)
 		return;
 	}
 
-	// 이동 패킷의 block_kind에는 손에 든 슬롯 번호(0~8)가 들어간다.
 	s.block_kind = static_cast<uint8_t>(player->block_kind);
 	s.flags = static_cast<uint8_t>(mode);
 	s.swing_seq = player->GetSwingSeq();
 
-	// 제자리에 있어도 시선·슬롯·이동 모드가 바뀌면 서버에 알려야 한다.
-	// 그래서 위치만 비교하지 않고 패킷에 들어가는 모든 필드를 비교한다.
 	const PlayerState& prev = net.lastQueuedMove;
 	if (net.hasQueuedMove &&
 		s.x == prev.x && s.y == prev.y && s.z == prev.z &&
@@ -1016,22 +946,18 @@ void QueueMove(const Character* player)
 		return;
 	}
 
-	// 등록에 성공했을 때만 비교 기준을 갱신한다.
-	// 실패했다면 다음 호출에서 같은 상태를 다시 등록할 수 있다.
 	if (QueuePacketBytes(&packet, sizeof(packet))) {
 		net.lastQueuedMove = s;
 		net.hasQueuedMove = true;
 	}
 }
 
-// 멀티플레이에서 블록 변경을 로컬 월드에 선반영하고 송신 버퍼에 등록 후 처리 여부 반환
 bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType)
 {
-	// 멀티플레이 연결 상태가 아니면 로컬 월드에서 바로 변경하도록 false 반환
+	// 싱글플레이에서는 로컬 월드가 직접 처리하도록 false 반환
 	if (net.sock == INVALID_SOCKET || net.closing)
 		return false;
 
-	// 기존 수신 처리와 같은 월드 좌표 범위를 사용한다. 상한은 포함하지 않는다.
 	const int minCoord = -(WORLD_MAX - 1) * ChunkWidth;
 	const int maxCoord = WORLD_MAX * ChunkWidth;
 
@@ -1044,7 +970,6 @@ bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType)
 		return true;
 	}
 
-	// 예측 전 청크에 저장된 현재 블록 조회
 	const int localX = (x % ChunkWidth + ChunkWidth) % ChunkWidth;
 	const int localZ = (z % ChunkWidth + ChunkWidth) % ChunkWidth;
 	const auto chunkIt = world->chunks.find({ (x - localX) / ChunkWidth, (z - localZ) / ChunkWidth });
@@ -1060,7 +985,6 @@ bool QueueBlockChange(World* world, int x, int y, int z, uint8_t blockType)
 	packet.block_type = blockType;
 	packet.seq = net.nextBlockSeq;
 
-	// 송신 버퍼 등록에 성공한 요청만 대기 상태 기록 및 로컬 월드 선반영
 	if (!QueuePacketBytes(&packet, sizeof(packet)))
 		return true;
 
